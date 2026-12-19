@@ -1888,14 +1888,29 @@ export function mountJourney(root, data, options = {}) {
     }
     return crossings;
   }
-  // An open branch between two lanes blocks the authored route: go around it, then turn in the gutter below it.
+  // Every point of a route keeps its place in its own lane, or in the gutter above the next one.
+  function followLanes(edge, lanes) {
+    const follow = ([x, y]) => {
+      const lane = lanes.findLast((_, idx) => idx === 0 || y > lanes[idx - 1].rawBottom);
+      return [x, y + lane.top - lane.rawTop];
+    };
+    return {points:edge.points.map(follow), labelAt:edge.labelAt && follow(edge.labelAt)};
+  }
+  const crossesBox = (points, box) => points.slice(1).some(([x, y], i) => {
+    const [px, py] = points[i];
+    return Math.max(x, px) > box.x && Math.min(x, px) < box.x + box.width && Math.max(y, py) > box.y && Math.min(y, py) < box.y + box.height;
+  });
+  // When an open branch blocks the authored route, go around it, then turn in the gutter below it.
   function routeAroundBranches(edge, {upper, lower, downward, track, labelH}, lanes, used) {
     const crossed = lanes.slice(upper, lower);
-    if (!crossed.some(lane => lane.regions.length)) return null;
+    const authored = followLanes(edge, lanes);
+    if (!crossed.some(lane => lane.regions.some(region => crossesBox(authored.points, region)))) return authored;
     const upperPos = renderedPos.get(downward ? edge.from : edge.to);
     const lowerPos = renderedPos.get(downward ? edge.to : edge.from);
     const ax = Math.round(upperPos.x + upperPos.width / 2), bx = Math.round(lowerPos.x + lowerPos.width / 2);
-    const boxes = [...crossed.flatMap(lane => lane.regions), ...crossed.slice(1).flatMap(lane => lane.items)];
+    // A branch that opens beside or above the upper card is not in the way.
+    const below = lanes[upper].regions.filter(region => region.y >= upperPos.y + upperPos.height);
+    const boxes = [...below, ...crossed.slice(1).flatMap(lane => [...lane.regions, ...lane.items])];
     const obstacles = boxes.map(box => [Math.round(box.x), Math.round(box.x + box.width)]);
     for (const channel of used) if (channel.upper < lower && upper < channel.lower) obstacles.push([channel.x, channel.x]);
     const cx = laneChannelX(ax, bx, obstacles);
@@ -1903,7 +1918,7 @@ export function mountJourney(root, data, options = {}) {
     const points = [[ax, Math.round(upperPos.y + upperPos.height + (upperPos.hasTriggers ? 8 : 0))]];
     if (cx !== ax) {
       const exits = used.filter(channel => channel.upper === upper).length;
-      const exitY = Math.min(lanes[upper].bottom + 16 + exits * 8, ...lanes[upper].regions.map(region => region.y - 8));
+      const exitY = Math.min(lanes[upper].bottom + 16 + exits * 8, ...below.map(region => region.y - 8));
       used.push({x:cx, upper, lower});
       points.push([ax, exitY], [cx, exitY]);
     }
@@ -2180,11 +2195,8 @@ export function mountJourney(root, data, options = {}) {
 
     let maxW = data.graph.width;
     let maxH = data.graph.height;
-    const reroutes = new Map(), usedChannels = [];
-    for (const [edge, crossing] of crossLaneEdges) {
-      const route = routeAroundBranches(edge, crossing, spineBands, usedChannels);
-      if (route) reroutes.set(edge, route);
-    }
+    const laneRoutes = new Map(), usedChannels = [];
+    for (const [edge, crossing] of crossLaneEdges) laneRoutes.set(edge, routeAroundBranches(edge, crossing, spineBands, usedChannels));
     for (const {x} of usedChannels) maxW = Math.max(maxW, x + 24);
     for (const spineNode of data.graph.nodes) {
       const sr = renderedPos.get(spineNode.id);
@@ -2223,23 +2235,20 @@ export function mountJourney(root, data, options = {}) {
       const dst = renderedPos.get(edge.to);
 
       if (!ownerBranch) {
-        const route = reroutes.get(edge);
-        const shift = spineShiftY.get(edge.from) || 0;
+        const route = laneRoutes.get(edge);
         if (route) {
           pts.splice(0, pts.length, ...route.points);
           if (labelAt) [labelAt[0], labelAt[1]] = route.labelAt;
+          // Meet the upper card's rendered edge; its authored height was only an estimate.
+          const {downward} = crossLaneEdges.get(edge);
+          const card = downward ? src : dst;
+          const [end, turn] = downward ? pts : [pts.at(-1), pts.at(-2)];
+          const bottom = Math.round(card.y + card.height + (card.hasTriggers ? 8 : 0));
+          if (end[0] === turn[0] && end[0] > card.x && end[0] < card.x + card.width && end[1] > card.y + card.height / 2 && turn[1] > bottom) end[1] = bottom;
         } else {
-          // No open branch lies between its ends, so both moved by the same amount.
+          const shift = spineShiftY.get(edge.from) || 0;
           for (const p of pts) p[1] += shift;
           if (labelAt) labelAt[1] += shift;
-          // Meet the upper card's rendered edge; its authored height was only an estimate.
-          const crossing = crossLaneEdges.get(edge);
-          if (crossing) {
-            const card = crossing.downward ? src : dst;
-            const [end, turn] = crossing.downward ? pts : [pts.at(-1), pts.at(-2)];
-            const bottom = Math.round(card.y + card.height + (card.hasTriggers ? 8 : 0));
-            if (end[0] === turn[0] && end[0] > card.x && end[0] < card.x + card.width && end[1] > card.y + card.height / 2 && turn[1] > bottom) end[1] = bottom;
-          }
         }
       } else if (ownerBranch && src?.isSpine && dst && !dst.isSpine) {
         const isBelow = rawRegions.get(ownerBranch.id)?.isBelowSpine;

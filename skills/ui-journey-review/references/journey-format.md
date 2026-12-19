@@ -8,7 +8,7 @@ Use `schemaVersion: 2`, nonempty `id` and `title`, optional `subtitle`, optional
 
 Nodes have a unique CSS-safe `id` (start with a letter; then letters, digits, `_`, or `-`), `kind` (`screen`, `decision`, or `text`), `title`, nonnegative `x`/`y`, optional positive `width`, and optional `state`. A screen node also references a key in `screens` via `screen`, and may set `platform` to override that screen's card shape.
 
-Main-graph nodes may carry `lane`, a nonnegative integer counting lanes from the top; set it on every main node or on none. In a laned journey the viewer moves the lanes below an expanded branch out of its way and routes main edges between lanes around it. Without `lane`, main nodes always stay at their authored coordinates.
+Main-graph nodes may carry `lane`, a nonnegative integer counting lanes from the top; set it on every main node or on none. In a laned journey the viewer moves the lanes below an expanded branch out of its way and routes main edges between lanes around it. When you author `lane` by hand, keep each lane one row of cards with its branches below it, and keep branch edges inside their lane; routes do not avoid stacked cards within a lane. Without `lane`, main nodes always stay at their authored coordinates.
 
 Edges have `from`, `to`, and at least two `[x, y]` route points. Optional `label` requires `labelAt: [x, y]`. `tone` is `neutral` by default or `error` for an explicit failure/refusal. Coordinates are authored in canvas units; connectors do not automatically route around nodes.
 
