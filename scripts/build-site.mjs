@@ -364,7 +364,7 @@ export async function buildShowcaseSite({
   const siteRuntimeHref = `site-runtime.js?v=${siteRuntimeHash}`;
   await writeFile(path.join(outputDir, 'site-runtime.js'), minSiteRuntime, 'utf-8');
 
-  // 4. Copy visual SEO assets (adaptive SVG favicon + 1200x630 OG card)
+  // 4. Copy visual SEO assets (SVG favicon + 1200x630 OG card)
   await copyFile(path.join(SITE_DIR, 'favicon.svg'), path.join(outputDir, 'favicon.svg'));
   await copyFile(path.join(SITE_DIR, 'og-image.png'), path.join(outputDir, 'og-image.png'));
 
