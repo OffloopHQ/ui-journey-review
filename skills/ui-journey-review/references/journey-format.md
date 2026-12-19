@@ -6,7 +6,9 @@ The builder's `validate` function is the authoritative executable contract. This
 
 Use `schemaVersion: 2`, nonempty `id` and `title`, optional `subtitle`, optional `install` (one-click copy command in the header), optional `repo` (`https://` repository link in the header), optional `platform` (`desktop-web` or `mobile`, the default for every screen), a `screens` object, and a `graph` with positive `width`/`height`, nonempty `nodes`, and `edges`.
 
-Nodes have a unique CSS-safe `id` (start with a letter; then letters, digits, `_`, or `-`), `kind` (`screen`, `decision`, or `text`), `title`, nonnegative `x`/`y`, optional positive `width`, and optional `state`. A screen node also references a key in `screens` via `screen`.
+Nodes have a unique CSS-safe `id` (start with a letter; then letters, digits, `_`, or `-`), `kind` (`screen`, `decision`, or `text`), `title`, nonnegative `x`/`y`, optional positive `width`, and optional `state`. A screen node also references a key in `screens` via `screen`, and may set `platform` to override that screen's card shape.
+
+Main-graph nodes may carry `lane`, a nonnegative integer counting lanes from the top; set it on every main node or on none. In a laned journey the viewer moves the lanes below an expanded branch out of its way and routes main edges between lanes around it. When you author `lane` by hand, keep each lane one row of cards with its branches below it, and keep branch edges inside their lane; routes do not avoid stacked cards within a lane. Without `lane`, main nodes always stay at their authored coordinates.
 
 Edges have `from`, `to`, and at least two `[x, y]` route points. Optional `label` requires `labelAt: [x, y]`. `tone` is `neutral` by default or `error` for an explicit failure/refusal. Coordinates are authored in canvas units; connectors do not automatically route around nodes.
 
@@ -49,6 +51,11 @@ Instead of hand-computing PNG/JPEG/WebP dimensions, SHA-256 hashes, pixel coordi
 - Put shared capture metadata under top-level `defaultProvenance` (everything except `theme`, which is filled automatically for `light` and `dark`); `layout.py` merges it into every variant and strips `defaultProvenance` from the emitted v2 `journey.json`.
 - Under `screens.<key>.variants.{light,dark}`, provide only `src` (and optional per-variant `provenance` overrides); `width`, `height`, and `sha256` are computed automatically from disk.
 - Put main-spine nodes in top-level `nodes` without `x`/`y`, optionally using `nextLabel` on a node to label the auto-routed edge to the next spine node (or supply `edges` without `points`).
+- For **multi-lane journeys** (for example Desktop, Web, and iOS tracks in one review), supply `lanes: [...]` instead of top-level `nodes`. Each lane accepts `nodes` (required) and optional `id`, `title`, `state`, `headerId`, `headerWidth`, `platform` (`desktop-web` or `mobile`; the default for the lane's screens without their own), `edges`, and `branches`.
+  - A lane with a `title` gets a left-side header node aligned to its spine, with the ID `headerId`, else `<id>-header`, else `lane-<n>-header`; it must be a CSS-safe node ID.
+  - Top-level `branches` go to the lane that owns `from`. Branch edges without `points` must stay inside that lane.
+  - Top-level `edges` between lanes are routed through the space between lanes and around the cards of any lane they skip. `--lane-gap` (default 104) is the minimum space; it grows when those edges and their labels need more. A top-level edge between consecutive nodes of one lane replaces their automatic link; any other edge inside a lane is drawn straight and may pass behind the cards between its ends.
+  - `layout.py` writes each main node's `lane`, so lower lanes move down when an upper lane's branch expands.
 - Put branches in `branches[]` without `bounds`, node `x`/`y`, or edge `points`; `layout.py` places sibling branches below the spine with guaranteed zero horizontal overlap. When a branch omits `edges`, `layout.py` connects `from` to its first node and chains consecutive branch nodes (honoring `nextLabel` on branch nodes and stripping it from emitted JSON).
 
 ```json

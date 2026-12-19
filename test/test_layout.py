@@ -636,6 +636,139 @@ class SkillLayoutAndCliTests(unittest.TestCase):
         self.assertEqual(len(vb1['edges'][0]['points']), 2)
         self.assertLess(vb1['edges'][0]['labelAt'][1] + 22, vb2['edges'][0]['points'][1][1])
 
+    def test_multi_lane_layout_headers_branches_cross_edges_and_validation(self):
+        spec = {
+            'id': 'multi-lane-flow',
+            'title': 'Multi-Lane Product Journey',
+            'subtitle': 'Desktop + iOS lanes',
+            'platform': 'desktop-web',
+            'defaultProvenance': {
+                'sourceRevision': 'rev-multi',
+                'device': 'Chrome 1280x820',
+                'runtime': 'Chromium',
+                'locale': 'en',
+                'captureDate': '2026-12-19T19:30:00+08:00',
+                'fixture': True,
+            },
+            'screens': {
+                'overview': {
+                    'title': 'Overview',
+                    'variants': {
+                        'light': {'src': 'assets/outline-light.png'},
+                        'dark': {'src': 'assets/outline-dark.png'},
+                    },
+                },
+                'zoom': {
+                    'title': 'Zoom',
+                    'variants': {
+                        'light': {'src': 'assets/zoom-light.png'},
+                        'dark': {'src': 'assets/zoom-dark.png'},
+                    },
+                },
+            },
+            'lanes': [
+                {
+                    'id': 'lane1',
+                    'title': 'Lane 1 · Desktop',
+                    'state': 'Onboarding & setup',
+                    'nodes': [
+                        {'id': 'l1-a', 'kind': 'screen', 'screen': 'overview', 'title': 'Step 1', 'nextLabel': 'Continue'},
+                        {'id': 'l1-b', 'kind': 'screen', 'screen': 'zoom', 'title': 'Step 2'},
+                    ],
+                    'branches': [
+                        {
+                            'id': 'l1-auth',
+                            'from': 'l1-a',
+                            'title': 'Sign in',
+                            'action': 'Sign in modal',
+                            'nodes': [
+                                {'id': 'l1-auth-1', 'kind': 'screen', 'screen': 'zoom', 'title': 'Device code'},
+                            ],
+                        },
+                    ],
+                },
+                {
+                    'id': 'lane2',
+                    'title': 'Lane 2 · Mobile',
+                    'state': 'Companion flow',
+                    'platform': 'mobile',
+                    'nodes': [
+                        {'id': 'l2-a', 'kind': 'screen', 'screen': 'overview', 'title': 'Mobile 1', 'nextLabel': 'Next'},
+                        {'id': 'l2-b', 'kind': 'screen', 'screen': 'zoom', 'title': 'Mobile 2'},
+                    ],
+                },
+            ],
+            'branches': [
+                {
+                    'id': 'l2-err',
+                    'from': 'l2-a',
+                    'title': 'Offline error',
+                    'action': 'Offline state',
+                    'nodes': [
+                        {'id': 'l2-err-1', 'kind': 'text', 'title': 'Offline', 'state': 'Retry when connected'},
+                    ],
+                },
+            ],
+            'edges': [
+                {'from': 'l1-b', 'to': 'l2-b', 'label': 'Syncs to mobile'},
+            ],
+        }
+
+        journey = layout_journey(spec, base_dir=EXAMPLE_DIR, lane_gap=96)
+        files = validate(journey, EXAMPLE_DIR)
+        self.assertEqual(len(files), 4)
+        self.assertEqual(journey['schemaVersion'], 2)
+
+        nodes_by_id = {n['id']: n for n in journey['graph']['nodes']}
+        self.assertIn('lane1-header', nodes_by_id)
+        self.assertIn('lane2-header', nodes_by_id)
+        # Lane spines align in crisp columns after the lane headers.
+        self.assertEqual(nodes_by_id['l1-a']['x'], nodes_by_id['l2-a']['x'])
+        self.assertEqual(nodes_by_id['lane1-header']['x'], nodes_by_id['lane2-header']['x'])
+        # Lane 1 header->first edge connects dead-center horizontally.
+        header_edge = [e for e in journey['graph']['edges'] if e['from'] == 'lane1-header' and e['to'] == 'l1-a'][0]
+        self.assertEqual(header_edge['points'][0][1], header_edge['points'][1][1])
+        self.assertGreater(header_edge['points'][0][1], nodes_by_id['l1-a']['y'] + 40)
+        # Lane 2 sits cleanly below Lane 1's spine + triggers (compact collapsed view, no giant blank void).
+        self.assertGreater(nodes_by_id['l2-a']['y'], nodes_by_id['l1-a']['y'] + 200)
+        # Per-lane platform default applied to Lane 2 screen width.
+        self.assertEqual(nodes_by_id['l2-a']['width'], 200)
+        self.assertEqual(nodes_by_id['l1-a']['width'], 440)
+        # Both lane-level and top-level branches were placed under their respective lanes.
+        branches_by_id = {b['id']: b for b in journey['branches']}
+        self.assertEqual(set(branches_by_id), {'l1-auth', 'l2-err'})
+        self.assertLess(branches_by_id['l1-auth']['bounds']['y'], branches_by_id['l2-err']['bounds']['y'])
+        # Cross-lane edge routed cleanly with labelAt.
+        cross_edge = [e for e in journey['graph']['edges'] if e['from'] == 'l1-b' and e['to'] == 'l2-b'][0]
+        self.assertGreaterEqual(len(cross_edge['points']), 2)
+        self.assertIn('labelAt', cross_edge)
+
+        # Helpful validator error if lanes spec is passed directly to build.py validate.
+        with self.assertRaisesRegex(ValueError, 'layout\\.py'):
+            validate(spec, EXAMPLE_DIR)
+
+        # Mutually exclusive lanes and top-level nodes rejected.
+        with self.assertRaisesRegex(ValueError, 'not both'):
+            layout_journey({**spec, 'nodes': [{'id': 'extra', 'kind': 'text', 'title': 'Extra'}]}, base_dir=EXAMPLE_DIR)
+
+        # Duplicate node IDs across lanes rejected.
+        dup_spec = json.loads(json.dumps(spec))
+        self.assertEqual([nodes_by_id[i]['lane'] for i in ('lane1-header', 'l1-a', 'l2-a')], [0, 0, 1])
+        for patch, message in (
+            ({'platform': 'ios'}, 'Lane 2 platform must be desktop-web or mobile'),
+            ({'id': '2nd'}, 'Lane 2 header needs a CSS-safe node ID'),
+            ({'headerWidth': 0}, 'Lane 2 headerWidth'),
+        ):
+            bad_spec = json.loads(json.dumps(spec))
+            bad_spec['lanes'][1].update(patch)
+            with self.assertRaisesRegex(ValueError, message):
+                layout_journey(bad_spec, base_dir=EXAMPLE_DIR)
+        with self.assertRaisesRegex(ValueError, 'laneGap must be a non-negative number'):
+            layout_journey(spec, base_dir=EXAMPLE_DIR, lane_gap=-200)
+        dup_spec['lanes'][1]['nodes'][0]['id'] = 'l1-a'
+        with self.assertRaisesRegex(ValueError, 'Duplicate node ID'):
+            layout_journey(dup_spec, base_dir=EXAMPLE_DIR)
+
 
 if __name__ == '__main__':
     unittest.main()

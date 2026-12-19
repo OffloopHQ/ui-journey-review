@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import struct
 import sys
 
@@ -15,6 +16,15 @@ SCREEN_BORDER_H = 2
 DECISION_H = 76
 TEXT_H = 88
 SPINE_GAP = 104
+LANE_GAP = 104
+LANE_HEADER_W = 240
+LANE_HEADER_GAP = 72
+LANE_TRACK_BOTTOM = 24
+LANE_TRACK_GAP = 14
+LANE_EXIT_OFFSET = 16
+LANE_EXIT_STEP = 8
+LANE_CHANNEL_PAD = 14
+LANE_CHANNEL_OFFSET = 22
 BRANCH_COL_GAP = 56
 BRANCH_LABELED_COL_GAP = 104
 BRANCH_ROW_GAP = 60
@@ -32,6 +42,7 @@ BRANCH_ENTRY_CLEARANCE = 8
 CANVAS_PAD_X = 56
 CANVAS_PAD_Y = 56
 
+PLATFORMS = ('desktop-web', 'mobile')
 PNG_SIG = b'\x89PNG\r\n\x1a\n'
 NARROW_CHARS = set("ilIjtfr.,;:'|![]()/\\ ")
 WIDE_CHARS = set('MWGOQDmw@%&#_→←×—–')
@@ -240,7 +251,7 @@ def _default_width(node: dict, screens: dict, default_platform: str) -> int | fl
     if kind == 'text':
         return DEFAULT_TEXT_W
     screen = screens.get(node.get('screen'), {})
-    platform = screen.get('platform') or default_platform or 'desktop-web'
+    platform = node.get('platform') or screen.get('platform') or default_platform or 'desktop-web'
     return DEFAULT_MOBILE_W if platform == 'mobile' else DEFAULT_DESKTOP_W
 
 
@@ -442,28 +453,24 @@ def _route_branch_edge(
     return pts, [_js_round((ax + bx) / 2), mid_y]
 
 
-def layout_journey(
-    spec: dict,
+def _layout_lane(
+    spine_spec: list[dict],
+    raw_main_edges: list[dict] | None,
+    lane_branches: list[dict],
     *,
-    base_dir: Path | str | None = None,
-    default_provenance: dict | None = None,
-    spine_gap: int = SPINE_GAP,
-    max_branch_cols: int | None = None,
+    screens: dict,
+    default_platform: str,
+    start_x: int,
+    start_y: int,
+    spine_gap: int,
+    max_branch_cols: int | None,
+    extra_edges: list[dict] = (),
+    foreign_spine_ids: dict[str, int] | None = None,
+    header_spec: dict | None = None,
+    header_x: int = CANVAS_PAD_X,
 ) -> dict:
-    """Compute non-overlapping spine, edge, and branch coordinates and hydrate image metadata."""
-    resolved_base = Path(base_dir).resolve() if base_dir is not None else None
-    merged_prov = {**(spec.get('defaultProvenance') or {}), **(default_provenance or {})} or None
-    default_platform = spec.get('platform') or 'desktop-web'
-    screens = _hydrate_screens(spec.get('screens'), resolved_base, merged_prov)
-
-    graph_in = spec.get('graph') or {}
-    spine_spec = spec.get('nodes') if spec.get('nodes') is not None else graph_in.get('nodes', [])
-    if not spine_spec:
-        raise ValueError('layout_journey requires at least one main-spine node')
-
-    raw_main_edges = spec.get('edges') if spec.get('edges') is not None else graph_in.get('edges')
     actions_by_spine_id: dict[str, list[str]] = {}
-    for branch in spec.get('branches') or []:
+    for branch in lane_branches:
         actions_by_spine_id.setdefault(branch['from'], []).append(branch.get('action') or '')
 
     measured_spine = []
@@ -477,35 +484,64 @@ def layout_journey(
         )
         measured_spine.append((node, width, card_height, card_height + triggers_height))
 
-    max_spine_h = max(ch for _, _, ch, _ in measured_spine)
-    spine_center_y = CANVAS_PAD_Y + _js_round(max_spine_h / 2)
+    header_w = 0
+    header_h = 0
+    if header_spec is not None:
+        header_w = _default_width(header_spec, screens, default_platform)
+        header_h = _estimate_node_height(header_spec, screens, header_w, is_branch=False)
 
-    cursor_x = CANVAS_PAD_X
+    max_spine_h = max([ch for _, _, ch, _ in measured_spine] + ([header_h] if header_spec is not None else []))
+    spine_center_y = start_y + _js_round(max_spine_h / 2)
+
     placed_spine = []
-    spine_by_id = {}
+    spine_by_id: dict[str, tuple[dict, int, int]] = {}
+    placed_header = None
+    if header_spec is not None:
+        hx = header_spec['x'] if header_spec.get('x') is not None else header_x
+        hy = header_spec['y'] if header_spec.get('y') is not None else max(start_y, spine_center_y - _js_round(header_h / 2))
+        placed_header = {**header_spec, 'x': hx, 'y': hy, 'width': header_w}
+        placed_spine.append(placed_header)
+        spine_by_id[placed_header['id']] = (placed_header, header_h, header_h)
 
+    cursor_x = start_x
+    lane_body_nodes = []
     for idx, (node, width, card_height, total_height) in enumerate(measured_spine):
         x = node['x'] if node.get('x') is not None else cursor_x
-        y = node['y'] if node.get('y') is not None else max(CANVAS_PAD_Y, spine_center_y - _js_round(card_height / 2))
+        y = node['y'] if node.get('y') is not None else max(start_y, spine_center_y - _js_round(card_height / 2))
         placed = {**node, 'x': x, 'y': y, 'width': width}
         placed_spine.append(placed)
+        lane_body_nodes.append(placed)
         spine_by_id[placed['id']] = (placed, card_height, total_height)
 
         step_gap = spine_gap
         if idx < len(measured_spine) - 1:
             next_node = measured_spine[idx + 1][0]
-            if isinstance(raw_main_edges, list):
-                for edge in raw_main_edges:
-                    if edge.get('label') and (
-                        (edge['from'] == node['id'] and edge['to'] == next_node['id'])
-                        or (edge['from'] == next_node['id'] and edge['to'] == node['id'])
-                    ):
-                        step_gap = max(step_gap, _edge_gap_for_label(edge['label'], spine_gap))
-            elif node.get('nextLabel'):
+            if not isinstance(raw_main_edges, list) and node.get('nextLabel'):
                 step_gap = _edge_gap_for_label(node['nextLabel'], spine_gap)
+            for edge in [*(raw_main_edges if isinstance(raw_main_edges, list) else []), *extra_edges]:
+                if edge.get('label') and (
+                    (edge['from'] == node['id'] and edge['to'] == next_node['id'])
+                    or (edge['from'] == next_node['id'] and edge['to'] == node['id'])
+                ):
+                    step_gap = max(step_gap, _edge_gap_for_label(edge['label'], spine_gap))
         cursor_x = x + width + step_gap
 
     spine_edges = []
+    if placed_header is not None and lane_body_nodes:
+        has_explicit_header_edge = any(
+            e.get('from') == placed_header['id']
+            for e in [*(raw_main_edges if isinstance(raw_main_edges, list) else []), *extra_edges]
+        )
+        if not has_explicit_header_edge:
+            first_node = lane_body_nodes[0]
+            spine_edges.append({
+                'from': placed_header['id'],
+                'to': first_node['id'],
+                'points': [[placed_header['x'] + placed_header['width'], spine_center_y], [first_node['x'], spine_center_y]],
+            })
+
+    # A top-level edge between consecutive nodes replaces their automatic link instead of doubling it.
+    replaced_links = []
     if isinstance(raw_main_edges, list):
         for edge in raw_main_edges:
             if isinstance(edge.get('points'), list) and len(edge['points']) >= 2:
@@ -525,18 +561,42 @@ def layout_journey(
                 built['labelAt'] = [_js_round((x1 + x2) / 2), _horizontal_label_y(y, edge['label'])]
             spine_edges.append(built)
     else:
-        for i in range(len(placed_spine) - 1):
-            a = placed_spine[i]
-            b = placed_spine[i + 1]
+        for i in range(len(lane_body_nodes) - 1):
+            a = lane_body_nodes[i]
+            b = lane_body_nodes[i + 1]
             x1 = a['x'] + a['width']
             x2 = b['x']
             y = spine_center_y
-            edge = {'from': a['id'], 'to': b['id'], 'points': [[x1, y], [x2, y]]}
-            label = a.get('nextLabel')
+            override = next((e for e in extra_edges if e['from'] == a['id'] and e['to'] == b['id']), None)
+            if override is not None:
+                replaced_links.append(override)
+                if isinstance(override.get('points'), list) and len(override['points']) >= 2:
+                    spine_edges.append(override)
+                    continue
+            label = (override or {}).get('label') or a.get('nextLabel')
+            edge = {**(override or {}), 'from': a['id'], 'to': b['id'], 'points': [[x1, y], [x2, y]]}
             if label:
                 edge['label'] = label
-                edge['labelAt'] = [_js_round((x1 + x2) / 2), _horizontal_label_y(y, label)]
+                if edge.get('labelAt') is None:
+                    edge['labelAt'] = [_js_round((x1 + x2) / 2), _horizontal_label_y(y, label)]
             spine_edges.append(edge)
+    for edge in extra_edges:
+        if any(edge is used for used in replaced_links):
+            continue
+        if isinstance(edge.get('points'), list) and len(edge['points']) >= 2:
+            spine_edges.append(edge)
+            continue
+        pts, label_at = _route_same_lane_edge(
+            spine_by_id[edge['from']],
+            spine_by_id[edge['to']],
+            src_has_branches=bool(actions_by_spine_id.get(edge['from'])),
+            dst_has_branches=bool(actions_by_spine_id.get(edge['to'])),
+            label=edge.get('label') or '',
+        )
+        built = {**edge, 'points': pts}
+        if edge.get('label') and not edge.get('labelAt'):
+            built['labelAt'] = label_at
+        spine_edges.append(built)
 
     clean_spine_nodes = [{k: v for k, v in n.items() if k != 'nextLabel'} for n in placed_spine]
 
@@ -544,7 +604,7 @@ def layout_journey(
     origin_lane_by_id: dict[str, int] = {}
     max_entry_label_h = 0
     max_return_label_h = 0
-    for branch in spec.get('branches') or []:
+    for branch in lane_branches:
         branch_node_ids = {n['id'] for n in (branch.get('nodes') or [])}
         if branch.get('from') and branch['from'] not in origin_lane_by_id:
             origin_lane_by_id[branch['from']] = len(origin_lane_by_id)
@@ -570,11 +630,10 @@ def layout_journey(
     branch_top_y = spine_bottom + branch_top_gap
     ret_y = branch_top_y - ret_offset
     placed_branches = []
-    min_allowed_box_x = CANVAS_PAD_X
-    canvas_max_x = max(n['x'] + n['width'] for n in placed_spine) + CANVAS_PAD_X
-    canvas_max_y = spine_bottom + CANVAS_PAD_Y
+    min_allowed_box_x = start_x if header_spec is not None else CANVAS_PAD_X
+    spine_max_x = max(n['x'] + n['width'] for n in placed_spine)
 
-    for branch in spec.get('branches') or []:
+    for branch in lane_branches:
         anchor = spine_by_id.get(branch['from'])
         if not anchor:
             raise ValueError(f"Branch {branch['id']} references unknown spine screen: {branch['from']}")
@@ -706,6 +765,12 @@ def layout_journey(
                 src = branch_node_by_id.get(edge['from']) or (from_spine[:2] if from_spine else None)
                 dst_spine = spine_by_id.get(edge['to'])
                 dst = branch_node_by_id.get(edge['to']) or (dst_spine[:2] if dst_spine else None)
+                foreign = foreign_spine_ids or {}
+                if (not src and edge['from'] in foreign) or (not dst and edge['to'] in foreign):
+                    raise ValueError(
+                        f"Branch {branch['id']} edge crosses lanes: {edge['from']} -> {edge['to']}; "
+                        'branch edges without points must stay inside their own lane'
+                    )
                 if not src or not dst:
                     raise ValueError(f"Branch {branch['id']} edge references unknown node: {edge['from']} -> {edge['to']}")
                 is_from_spine = bool(from_spine and edge['from'] not in branch_node_by_id)
@@ -773,6 +838,323 @@ def layout_journey(
         rest_branch = {k: v for k, v in branch.items() if k != 'cols'}
         placed_branches.append({**rest_branch, 'bounds': bounds, 'nodes': clean_branch_nodes, 'edges': edges})
 
+    return {
+        'nodes': clean_spine_nodes,
+        'edges': spine_edges,
+        'branches': placed_branches,
+        'spine_by_id': spine_by_id,
+        'actions_by_spine_id': actions_by_spine_id,
+        'spine_max_x': spine_max_x,
+        'spine_bottom': spine_bottom,
+    }
+
+
+def _route_same_lane_edge(
+    src: tuple[dict, int, int],
+    dst: tuple[dict, int, int],
+    *,
+    src_has_branches: bool = False,
+    dst_has_branches: bool = False,
+    label: str = '',
+) -> tuple[list[list[int]], list[int]]:
+    src_node, src_h, src_total_h = src
+    dst_node, dst_h, dst_total_h = dst
+    overlap_top = max(src_node['y'], dst_node['y'])
+    overlap_bot = min(src_node['y'] + src_h, dst_node['y'] + dst_h)
+    if overlap_top < overlap_bot:
+        y = _js_round((overlap_top + overlap_bot) / 2)
+        if src_node['x'] + src_node['width'] <= dst_node['x']:
+            x1, x2 = src_node['x'] + src_node['width'], dst_node['x']
+        else:
+            x1, x2 = src_node['x'], dst_node['x'] + dst_node['width']
+        return [[x1, y], [x2, y]], [_js_round((x1 + x2) / 2), _horizontal_label_y(y, label)]
+
+    ax = _js_round(src_node['x'] + src_node['width'] / 2)
+    bx = _js_round(dst_node['x'] + dst_node['width'] / 2)
+    if dst_node['y'] >= src_node['y'] + src_h:
+        ay = src_node['y'] + (src_total_h + BRANCH_ENTRY_CLEARANCE if src_has_branches else src_h)
+        by = dst_node['y']
+        mid_y = _js_round((ay + by) / 2)
+        pts = [[ax, ay], [bx, by]] if ax == bx else [[ax, ay], [ax, mid_y], [bx, mid_y], [bx, by]]
+        label_at = [_js_round((ax + bx) / 2), mid_y if ax == bx else _horizontal_label_y(mid_y, label)]
+        return pts, label_at
+
+    ay = src_node['y']
+    by = dst_node['y'] + (dst_total_h + BRANCH_ENTRY_CLEARANCE if dst_has_branches else dst_h)
+    mid_y = _js_round((ay + by) / 2)
+    pts = [[ax, ay], [bx, by]] if ax == bx else [[ax, ay], [ax, mid_y], [bx, mid_y], [bx, by]]
+    label_at = [_js_round((ax + bx) / 2), mid_y if ax == bx else _horizontal_label_y(mid_y, label)]
+    return pts, label_at
+
+
+def _lane_channel_x(ax: int, bx: int, obstacles: list[tuple[int, int]]) -> int:
+    """Vertical x that clears every (left, right) obstacle with the least sideways travel."""
+    def is_clear(x):
+        return x >= 8 and all(x <= left - LANE_CHANNEL_PAD or x >= right + LANE_CHANNEL_PAD for left, right in obstacles)
+
+    candidates = [ax, bx]
+    for left, right in obstacles:
+        candidates += [left - LANE_CHANNEL_OFFSET, right + LANE_CHANNEL_OFFSET]
+    # min() keeps the first of equal costs, matching the JavaScript engine.
+    return min((x for x in candidates if is_clear(x)), key=lambda x: abs(ax - x) + abs(x - bx))
+
+
+def _route_cross_lane_edge(cross: dict, lanes: list[dict], used_channels: list[dict]) -> tuple[list[list[int]], list[int]]:
+    """Route between lanes through the gutters only: leave the upper card, pass any lanes in between in a
+    clear vertical channel, and turn on this edge's own track in the gutter above the lower lane."""
+    edge, upper, lower, downward = cross['edge'], cross['upper'], cross['lower'], cross['downward']
+    upper_node, upper_h, upper_total_h = lanes[upper]['spine_by_id'][edge['from'] if downward else edge['to']]
+    lower_node = lanes[lower]['spine_by_id'][edge['to'] if downward else edge['from']][0]
+    has_triggers = bool(lanes[upper]['actions_by_spine_id'].get(upper_node['id']))
+    ax = _js_round(upper_node['x'] + upper_node['width'] / 2)
+    bx = _js_round(lower_node['x'] + lower_node['width'] / 2)
+    ay = upper_node['y'] + (upper_total_h + BRANCH_ENTRY_CLEARANCE if has_triggers else upper_h)
+    obstacles = [
+        (_js_round(n['x']), _js_round(n['x'] + n['width']))
+        for lane in lanes[upper + 1:lower]
+        for n in lane['nodes']
+    ]
+    obstacles += [(u['x'], u['x']) for u in used_channels if u['upper'] < lower and upper < u['lower']]
+    cx = ax if lower - upper == 1 else _lane_channel_x(ax, bx, obstacles)
+    if cx != ax:
+        used_channels.append({'x': cx, 'upper': upper, 'lower': lower})
+    exit_y = lanes[upper]['spine_bottom'] + cross['exit']
+    track_y = lanes[lower]['top'] - cross['track']
+    pts = [[ax, ay]]
+    if cx != ax:
+        pts += [[ax, exit_y], [cx, exit_y]]
+    if cx != bx:
+        pts += [[cx, track_y], [bx, track_y]]
+    pts.append([bx, lower_node['y']])
+    if not downward:
+        pts.reverse()
+    if cx != bx:
+        return pts, [_js_round((cx + bx) / 2), _horizontal_label_y(track_y, edge.get('label'))]
+    return pts, [bx, track_y - math.ceil(_estimate_edge_label_size(edge.get('label'))[1] / 2)]
+
+
+def _lane_header_id(lane: dict, lane_idx: int) -> str:
+    return lane.get('headerId') or (f"{lane['id']}-header" if lane.get('id') else f'lane-{lane_idx + 1}-header')
+
+
+def _finite_number(value) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _validate_lane(lane: dict, lane_idx: int) -> None:
+    name = f'Lane {lane_idx + 1}'
+    if not isinstance(lane, dict) or not isinstance(lane.get('nodes'), list) or not lane['nodes']:
+        raise ValueError(f'{name} requires at least one node')
+    if lane.get('title') is not None and not isinstance(lane['title'], str):
+        raise ValueError(f'{name} title must be text')
+    if lane.get('platform') is not None and lane['platform'] not in PLATFORMS:
+        raise ValueError(f'{name} platform must be desktop-web or mobile')
+    if lane.get('headerWidth') is not None and not (_finite_number(lane['headerWidth']) and lane['headerWidth'] > 0):
+        raise ValueError(f'{name} headerWidth must be a positive number')
+    if lane.get('title'):
+        header_id = _lane_header_id(lane, lane_idx)
+        if not isinstance(header_id, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]*', header_id):
+            raise ValueError(f'{name} header needs a CSS-safe node ID, not "{header_id}"; change the lane id or set headerId')
+
+
+def layout_journey(
+    spec: dict,
+    *,
+    base_dir: Path | str | None = None,
+    default_provenance: dict | None = None,
+    spine_gap: int = SPINE_GAP,
+    lane_gap: int = LANE_GAP,
+    max_branch_cols: int | None = None,
+) -> dict:
+    """Compute non-overlapping spine, lane, edge, and branch coordinates and hydrate image metadata."""
+    resolved_base = Path(base_dir).resolve() if base_dir is not None else None
+    merged_prov = {**(spec.get('defaultProvenance') or {}), **(default_provenance or {})} or None
+    default_platform = spec.get('platform') or 'desktop-web'
+    screens = _hydrate_screens(spec.get('screens'), resolved_base, merged_prov)
+
+    graph_in = spec.get('graph') or {}
+    raw_lanes = spec.get('lanes')
+    has_single_nodes = spec.get('nodes') is not None or graph_in.get('nodes') is not None
+
+    if raw_lanes is not None:
+        if has_single_nodes:
+            raise ValueError('layout_journey accepts either lanes or top-level nodes/graph.nodes, not both')
+        if not isinstance(raw_lanes, list) or not raw_lanes:
+            raise ValueError('layout_journey lanes must be a non-empty list')
+        if not (_finite_number(lane_gap) and lane_gap >= 0):
+            raise ValueError('laneGap must be a non-negative number')
+
+        lane_node_owner: dict[str, int] = {}
+        for lane_idx, lane in enumerate(raw_lanes):
+            _validate_lane(lane, lane_idx)
+            for node in lane['nodes']:
+                nid = node['id']
+                if nid in lane_node_owner:
+                    raise ValueError(f'Duplicate node ID across lanes: {nid}')
+                lane_node_owner[nid] = lane_idx
+
+        top_branches_by_lane: list[list[dict]] = [[] for _ in raw_lanes]
+        for branch in spec.get('branches') or []:
+            owner = lane_node_owner.get(branch.get('from'))
+            if owner is None:
+                raise ValueError(f"Branch {branch['id']} references unknown spine screen: {branch.get('from')}")
+            top_branches_by_lane[owner].append(branch)
+        for lane_idx, lane in enumerate(raw_lanes):
+            if lane.get('title'):
+                header_id = _lane_header_id(lane, lane_idx)
+                if header_id in lane_node_owner:
+                    raise ValueError(f'Duplicate node ID: {header_id}')
+                lane_node_owner[header_id] = lane_idx
+
+        # Top-level edges inside one lane belong to that lane; the rest get their own track in the gutter above
+        # the lower lane, and that gutter grows when its tracks and labels need more than `lane_gap`.
+        same_lane_edges: list[list[dict]] = [[] for _ in raw_lanes]
+        top_edges: list[dict] = []
+        track_top = [LANE_TRACK_BOTTOM for _ in raw_lanes]
+        exit_count = [0 for _ in raw_lanes]
+        raw_top_edges = spec.get('edges') if spec.get('edges') is not None else graph_in.get('edges')
+        for edge in raw_top_edges if isinstance(raw_top_edges, list) else []:
+            src_lane = lane_node_owner.get(edge['from'])
+            dst_lane = lane_node_owner.get(edge['to'])
+            has_points = isinstance(edge.get('points'), list) and len(edge['points']) >= 2
+            if not has_points and (src_lane is None or dst_lane is None):
+                raise ValueError(f"Edge references unknown node: {edge['from']} -> {edge['to']}")
+            if src_lane is not None and src_lane == dst_lane:
+                same_lane_edges[src_lane].append(edge)
+                continue
+            if has_points:
+                top_edges.append({'edge': edge, 'routed': False})
+                continue
+            upper, lower = min(src_lane, dst_lane), max(src_lane, dst_lane)
+            track = track_top[lower]
+            label_h = _estimate_edge_label_size(edge['label'])[1] + 7 if edge.get('label') else 0
+            track_top[lower] += label_h + LANE_TRACK_GAP
+            exit_offset = LANE_EXIT_OFFSET
+            if lower - upper > 1:
+                exit_offset += exit_count[upper] * LANE_EXIT_STEP
+                exit_count[upper] += 1
+            top_edges.append({
+                'edge': edge, 'upper': upper, 'lower': lower, 'downward': src_lane == upper,
+                'track': track, 'exit': exit_offset, 'routed': True,
+            })
+
+        has_any_header = any(bool(lane.get('title')) for lane in raw_lanes)
+        max_header_w = (
+            max((lane.get('headerWidth') or LANE_HEADER_W) for lane in raw_lanes if lane.get('title'))
+            if has_any_header
+            else 0
+        )
+        spine_start_x = CANVAS_PAD_X + max_header_w + LANE_HEADER_GAP if has_any_header else CANVAS_PAD_X
+
+        clean_spine_nodes = []
+        spine_edges = []
+        placed_branches = []
+        placed_lanes: list[dict] = []
+        seen_node_ids: set[str] = set()
+        seen_branch_ids: set[str] = set()
+        cursor_y = CANVAS_PAD_Y
+        canvas_max_x = CANVAS_PAD_X * 2
+        canvas_max_y = CANVAS_PAD_Y * 2
+
+        for lane_idx, lane in enumerate(raw_lanes):
+            lane_branches = [*(lane.get('branches') or []), *top_branches_by_lane[lane_idx]]
+
+            # Screens without their own platform carry the lane's, so the viewer shapes their cards to match.
+            def with_platform(node, lane_platform=lane.get('platform')):
+                if (
+                    lane_platform
+                    and node.get('kind') == 'screen'
+                    and not node.get('platform')
+                    and not screens.get(node.get('screen'), {}).get('platform')
+                ):
+                    return {**node, 'platform': lane_platform}
+                return node
+
+            header_spec = None
+            if lane.get('title'):
+                header_spec = {
+                    'id': _lane_header_id(lane, lane_idx),
+                    'kind': 'text',
+                    'title': lane['title'],
+                    'width': lane.get('headerWidth') or LANE_HEADER_W,
+                }
+                if lane.get('state'):
+                    header_spec['state'] = lane['state']
+
+            res = _layout_lane(
+                [with_platform(n) for n in lane['nodes']],
+                lane.get('edges'),
+                [{**b, 'nodes': [with_platform(n) for n in b.get('nodes') or []]} for b in lane_branches],
+                screens=screens,
+                default_platform=lane.get('platform') or default_platform,
+                start_x=spine_start_x,
+                start_y=cursor_y,
+                spine_gap=spine_gap,
+                max_branch_cols=max_branch_cols,
+                extra_edges=same_lane_edges[lane_idx],
+                foreign_spine_ids=lane_node_owner,
+                header_spec=header_spec,
+                header_x=CANVAS_PAD_X,
+            )
+            placed_lanes.append({**res, 'top': cursor_y})
+
+            for n in res['nodes']:
+                if n['id'] in seen_node_ids:
+                    raise ValueError(f"Duplicate node ID: {n['id']}")
+                seen_node_ids.add(n['id'])
+            for b in res['branches']:
+                if b['id'] in seen_branch_ids:
+                    raise ValueError(f"Duplicate branch ID: {b['id']}")
+                seen_branch_ids.add(b['id'])
+                for n in b['nodes']:
+                    if n['id'] in seen_node_ids:
+                        raise ValueError(f"Duplicate node ID: {n['id']}")
+                    seen_node_ids.add(n['id'])
+
+            # The explicit lane index lets the viewer move whole lanes without guessing them from coordinates.
+            clean_spine_nodes.extend({**n, 'lane': lane_idx} for n in res['nodes'])
+            spine_edges.extend(res['edges'])
+            placed_branches.extend(res['branches'])
+            canvas_max_x = max(canvas_max_x, res['spine_max_x'] + CANVAS_PAD_X)
+            canvas_max_y = max(canvas_max_y, res['spine_bottom'] + CANVAS_PAD_Y)
+            if lane_idx + 1 < len(raw_lanes):
+                exits = LANE_EXIT_OFFSET + exit_count[lane_idx] * LANE_EXIT_STEP if exit_count[lane_idx] else 0
+                tracks = track_top[lane_idx + 1] + LANE_EXIT_OFFSET if track_top[lane_idx + 1] > LANE_TRACK_BOTTOM else 0
+                cursor_y = res['spine_bottom'] + max(lane_gap, exits + tracks)
+
+        used_channels: list[dict] = []
+        for cross in top_edges:
+            edge = cross['edge']
+            if not cross['routed']:
+                spine_edges.append(edge)
+                continue
+            pts, label_at = _route_cross_lane_edge(cross, placed_lanes, used_channels)
+            built = {**edge, 'points': pts}
+            if edge.get('label') and not edge.get('labelAt'):
+                built['labelAt'] = label_at
+            spine_edges.append(built)
+    else:
+        spine_spec = spec.get('nodes') if spec.get('nodes') is not None else graph_in.get('nodes', [])
+        if not spine_spec:
+            raise ValueError('layout_journey requires at least one main-spine node')
+        raw_main_edges = spec.get('edges') if spec.get('edges') is not None else graph_in.get('edges')
+        res = _layout_lane(
+            spine_spec,
+            raw_main_edges,
+            spec.get('branches') or [],
+            screens=screens,
+            default_platform=default_platform,
+            start_x=CANVAS_PAD_X,
+            start_y=CANVAS_PAD_Y,
+            spine_gap=spine_gap,
+            max_branch_cols=max_branch_cols,
+        )
+        clean_spine_nodes = res['nodes']
+        spine_edges = res['edges']
+        placed_branches = res['branches']
+        canvas_max_x = res['spine_max_x'] + CANVAS_PAD_X
+        canvas_max_y = res['spine_bottom'] + CANVAS_PAD_Y
+
     out = {
         'schemaVersion': 2,
         'id': spec['id'],
@@ -802,6 +1184,7 @@ def main(argv=None):
     parser.add_argument('-o', '--output', type=Path, help='Write hydrated Journey v2 JSON to this file (default: print to stdout)')
     parser.add_argument('--build', type=Path, metavar='SITE_DIR', help='Also validate and export the static site into SITE_DIR')
     parser.add_argument('--spine-gap', type=int, default=SPINE_GAP, help=f'Horizontal gap between main-spine nodes (default: {SPINE_GAP})')
+    parser.add_argument('--lane-gap', type=int, default=LANE_GAP, help=f'Vertical gap between lanes in multi-lane specs (default: {LANE_GAP})')
     parser.add_argument('--max-branch-cols', type=int, help='Maximum columns inside auto-laid-out branches (default: 3)')
     parser.add_argument('--inspect', nargs='+', type=Path, metavar='IMAGE', help='Inspect PNG/JPEG/WebP dimensions and SHA-256 checksums without laying out a journey')
     args = parser.parse_args(argv)
@@ -822,6 +1205,7 @@ def main(argv=None):
             spec,
             base_dir=base_dir,
             spine_gap=args.spine_gap,
+            lane_gap=args.lane_gap,
             max_branch_cols=args.max_branch_cols,
         )
         rendered = json.dumps(journey, indent=2, ensure_ascii=False) + '\n'
