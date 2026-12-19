@@ -478,4 +478,94 @@ describe('layoutJourney & defineJourney auto-layout engine', () => {
     assert.equal(vb1.edges[0].points.length, 2, 'ax === bx uses 2-pt vertical entry connector');
     assert.ok(vb1.edges[0].labelAt[1] + 22 < vb2.edges[0].points[1][1], '2-pt vertical entry label clears sibling horizontal bus at lane 0');
   });
+
+  test('lays out multi-lane specs with headers, per-lane platforms, branches, cross-lane edges, and Python parity', async () => {
+    const walkthroughDir = path.join(ROOT, 'skills/ui-journey-review/assets/examples/viewer-walkthrough');
+    const spec = {
+      id: 'multi-lane-flow',
+      title: 'Multi-Lane Product Journey',
+      subtitle: 'Desktop + iOS lanes',
+      platform: 'desktop-web',
+      defaultProvenance: {
+        sourceRevision: 'rev-multi',
+        device: 'Chrome 1280x820',
+        runtime: 'Chromium',
+        locale: 'en',
+        captureDate: '2026-12-19T19:30:00+08:00',
+        fixture: true,
+      },
+      screens: {
+        overview: {
+          title: 'Overview',
+          variants: {
+            light: { src: 'assets/outline-light.png' },
+            dark: { src: 'assets/outline-dark.png' },
+          },
+        },
+        zoom: {
+          title: 'Zoom',
+          variants: {
+            light: { src: 'assets/zoom-light.png' },
+            dark: { src: 'assets/zoom-dark.png' },
+          },
+        },
+      },
+      lanes: [
+        {
+          id: 'lane1',
+          title: 'Lane 1 · Desktop',
+          state: 'Onboarding & setup',
+          nodes: [
+            { id: 'l1-a', kind: 'screen', screen: 'overview', title: 'Step 1', nextLabel: 'Continue' },
+            { id: 'l1-b', kind: 'screen', screen: 'zoom', title: 'Step 2' },
+          ],
+          branches: [
+            {
+              id: 'l1-auth',
+              from: 'l1-a',
+              title: 'Sign in',
+              action: 'Sign in modal',
+              nodes: [{ id: 'l1-auth-1', kind: 'screen', screen: 'zoom', title: 'Device code' }],
+            },
+          ],
+        },
+        {
+          id: 'lane2',
+          title: 'Lane 2 · Mobile',
+          state: 'Companion flow',
+          platform: 'mobile',
+          nodes: [
+            { id: 'l2-a', kind: 'screen', screen: 'overview', title: 'Mobile 1', nextLabel: 'Next' },
+            { id: 'l2-b', kind: 'screen', screen: 'zoom', title: 'Mobile 2' },
+          ],
+        },
+      ],
+      branches: [
+        {
+          id: 'l2-err',
+          from: 'l2-a',
+          title: 'Offline error',
+          action: 'Offline state',
+          nodes: [{ id: 'l2-err-1', kind: 'text', title: 'Offline', state: 'Retry when connected' }],
+        },
+      ],
+      edges: [{ from: 'l1-b', to: 'l2-b', label: 'Syncs to mobile' }],
+    };
+
+    const built = await layoutJourney(spec, { baseDir: walkthroughDir, laneGap: 96 });
+    const files = await validateJourney(built, { baseDir: walkthroughDir, checkFiles: true });
+    assert.equal(files.size, 4);
+
+    const byId = Object.fromEntries(built.graph.nodes.map(n => [n.id, n]));
+    assert.equal(byId['l1-a'].x, byId['l2-a'].x, 'lane spines align horizontally after lane headers');
+    assert.equal(byId['l1-a'].width, 440);
+    assert.equal(byId['l2-a'].width, 200);
+    assert.ok(byId['l2-a'].y > byId['l1-a'].y + 200);
+
+    const crossEdge = built.graph.edges.find(e => e.from === 'l1-b' && e.to === 'l2-b');
+    assert.ok(crossEdge && crossEdge.points.length >= 2 && Array.isArray(crossEdge.labelAt));
+
+    await assert.rejects(() => validateJourney(spec, { baseDir: walkthroughDir }), /layout/);
+    await assert.rejects(() => layoutJourney({ ...spec, nodes: [{ id: 'extra', kind: 'text', title: 'Extra' }] }, { baseDir: walkthroughDir }), /not both/);
+  });
 });

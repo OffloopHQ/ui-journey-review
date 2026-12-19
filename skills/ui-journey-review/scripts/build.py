@@ -42,7 +42,7 @@ def validate(data, base):
     """The single build-time contract; runtime guards only protect opening broken exports."""
     if not isinstance(data, dict):
         raise ValueError('Journey JSON must be an object')
-    looks_like_spec = ('nodes' in data or 'defaultProvenance' in data) and ('graph' not in data or data.get('schemaVersion') != 2)
+    looks_like_spec = ('nodes' in data or 'lanes' in data or 'defaultProvenance' in data) and ('graph' not in data or data.get('schemaVersion') != 2)
     if looks_like_spec:
         raise ValueError('Input looks like a concise layout spec; run layout.py first to produce a v2 journey.json')
     require(data.get('schemaVersion') == 2, 'schemaVersion must be 2')

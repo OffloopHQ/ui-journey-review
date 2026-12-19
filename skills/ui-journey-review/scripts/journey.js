@@ -1681,7 +1681,12 @@ function mountJourney(root, data, options = {}) {
         if (fitting) fitCanvas({animate:true});
         else flyTo(previous.x, previous.y, previous.scale, {animate:true});
         returnViews.delete(branch.id);
-      } else focusBounds({x:origin.x - 40, y:origin.y - 40, width:640, height:600}, {animate:true});
+      } else {
+        const originPos = renderedPos.get(branch.from);
+        const ox = originPos ? originPos.x : origin.x;
+        const oy = originPos ? originPos.y : origin.y;
+        focusBounds({x:ox - 40, y:oy - 40, width:640, height:600}, {animate:true});
+      }
       nodeEls.get(branch.from)?.querySelector('.branch-trigger')?.focus({preventScroll:true});
     }
   }
@@ -1935,137 +1940,186 @@ function mountJourney(root, data, options = {}) {
 
     const padX = 28, padTop = 36, padBottom = 28;
     const rawRegions = new Map();
-    let belowSpineShift = 0;
-    let corridorShift = 0;
-
-    for (const branch of activeBranches) {
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const node of branch.nodes) {
-        const rp = renderedPos.get(node.id);
-        if (!rp) continue;
-        minX = Math.min(minX, rp.x);
-        minY = Math.min(minY, rp.y);
-        maxX = Math.max(maxX, rp.x + rp.width);
-        maxY = Math.max(maxY, rp.y + rp.height);
-      }
-      if (!Number.isFinite(minX)) continue;
-      let rx = minX - padX;
-      const ry = minY - padTop;
-      let rw = (maxX - minX) + padX * 2;
-      const origin = renderedPos.get(branch.from);
-      const bx = branch.bounds?.x ?? 0, by = branch.bounds?.y ?? 0;
-      const bw = branch.bounds?.width ?? 0, bh = branch.bounds?.height ?? 0;
-      const originOverlapsBounds = Boolean(
-        origin &&
-        origin.x + origin.width > bx && origin.x < bx + bw &&
-        origin.y + origin.height > by && origin.y < by + bh,
-      );
-      if (branch.bounds && !originOverlapsBounds && minX >= bx + padX - 1 && maxX <= bx + bw - padX + 1) {
-        rx = Math.min(rx, bx);
-        rw = Math.max(maxX + padX - rx, bw);
-      }
-      const rh = (maxY - minY) + padTop + padBottom;
-      const isBelowSpine = Boolean(origin && minY > origin.y + 40);
-      rawRegions.set(branch.id, {x:rx, y:ry, width:rw, height:rh, isBelowSpine});
-      if (isBelowSpine) {
-        const corridorSafeBottom = (left, right, limitY) => {
-          let safe = 0;
-          for (const spineNode of data.graph.nodes) {
-            const sr = renderedPos.get(spineNode.id);
-            if (!sr || sr.y >= limitY) continue;
-            if (sr.x < right && sr.x + sr.width > left) {
-              safe = Math.max(safe, Math.round(sr.y + sr.height + (sr.hasTriggers ? 8 : 2)));
-            }
-          }
-          return safe;
-        };
-        const spanLeft = Math.min(origin.x, rx);
-        const spanRight = Math.max(origin.x + origin.width, rx + rw);
-        let conflictBottom = origin.y + origin.height;
-        for (const spineNode of data.graph.nodes) {
-          const sr = renderedPos.get(spineNode.id);
-          if (!sr || sr.y >= minY) continue;
-          if (spineNode.id === branch.from || (sr.x < spanRight && sr.x + sr.width > spanLeft)) {
-            conflictBottom = Math.max(conflictBottom, sr.y + sr.height);
-          }
-        }
-        const minAllowedRy = conflictBottom + 56;
-        if (ry < minAllowedRy) {
-          belowSpineShift = Math.max(belowSpineShift, Math.ceil(minAllowedRy - ry));
-        }
-        for (const {edge, labelEl} of renderedEdgeRefs) {
-          if (edgeBranchMap.get(edge) !== branch) continue;
-          const esrc = renderedPos.get(edge.from);
-          const edst = renderedPos.get(edge.to);
-          if (esrc?.isSpine && edst && !edst.isSpine && edge.points.length >= 4 && edge.points[1][1] === edge.points[2][1]) {
-            const busY = edge.points[1][1];
-            if (edge.points.at(-1)[1] > edge.points[0][1] && busY < by) {
-              const safeAy = Math.round(esrc.y + esrc.height + (esrc.hasTriggers ? 8 : 2));
-              const spanSafe = corridorSafeBottom(Math.min(edge.points[1][0], edge.points[2][0]), Math.max(edge.points[1][0], edge.points[2][0]), by);
-              const safeFloor = Math.max(safeAy, spanSafe);
-              const lblOnBus = Boolean(edge.labelAt && edge.labelAt[1] < busY && (edge.points.length === 4 || Math.abs(edge.labelAt[1] - busY) <= Math.abs(edge.labelAt[1] - (edge.points[3]?.[1] ?? busY))));
-              const topPad = lblOnBus ? Math.max(16, (busY - edge.labelAt[1]) + Math.ceil((labelEl?.offsetHeight || 24) / 2) + 8) : 16;
-              if (busY < safeFloor + topPad) {
-                const need = Math.ceil(safeFloor + topPad - busY);
-                if (busY < by - 40) corridorShift = Math.max(corridorShift, need);
-                else belowSpineShift = Math.max(belowSpineShift, need);
-              }
-            }
-          } else if (esrc?.isSpine && edst && !edst.isSpine && edge.points.length === 2 && edge.label && labelEl?.offsetHeight) {
-            const safeAy = Math.round(esrc.y + esrc.height + (esrc.hasTriggers ? 8 : 2));
-            if (edge.points[1][1] <= by + 4 && ry < safeAy + labelEl.offsetHeight + 24) {
-              belowSpineShift = Math.max(belowSpineShift, Math.ceil(safeAy + labelEl.offsetHeight + 24 - ry));
-            }
-          } else if (esrc && !esrc.isSpine && edst?.isSpine && edge.points.length === 6 && edge.points[3][1] === edge.points[4][1]) {
-            const retBusY = edge.points[3][1];
-            if (retBusY >= edge.points.at(-1)[1] && retBusY < by) {
-              const safeBy = Math.round(edst.y + edst.height + (edst.hasTriggers ? 8 : 2));
-              const spanSafe = corridorSafeBottom(Math.min(edge.points[3][0], edge.points[4][0]), Math.max(edge.points[3][0], edge.points[4][0]), by);
-              const safeFloor = Math.max(safeBy, spanSafe);
-              const topPad = labelEl?.offsetHeight ? Math.ceil(labelEl.offsetHeight / 2) + 8 : 16;
-              if (retBusY < safeFloor + topPad) corridorShift = Math.max(corridorShift, Math.ceil(safeFloor + topPad - retBusY));
-            }
-          }
-        }
+    const spineBands = [];
+    const spineBandIndex = new Map();
+    for (const node of [...data.graph.nodes].sort((a, b) => a.y - b.y || a.x - b.x)) {
+      const rp = renderedPos.get(node.id);
+      if (!rp) continue;
+      const last = spineBands.at(-1);
+      if (last && rp.y < last.rawBottom + 24) {
+        last.items.push(rp);
+        last.rawTop = Math.min(last.rawTop, rp.y);
+        last.rawBottom = Math.max(last.rawBottom, rp.y + rp.height);
+      } else {
+        spineBands.push({rawTop:rp.y, rawBottom:rp.y + rp.height, items:[rp]});
       }
     }
-    belowSpineShift = Math.max(belowSpineShift, corridorShift);
+    spineBands.forEach((band, idx) => {
+      for (const rp of band.items) spineBandIndex.set(rp.node.id, idx);
+    });
 
     branchRegionRects.clear();
+    const spineShiftY = new Map();
     const branchShiftMap = new Map();
-    for (const branch of activeBranches) {
-      const rect = rawRegions.get(branch.id);
-      if (!rect) continue;
-      const dy = rect.isBelowSpine ? belowSpineShift : 0;
-      branchShiftMap.set(branch.id, dy);
-      if (dy > 0) {
-        const shiftedBands = new Set();
-        for (const node of branch.nodes) {
-          const rp = renderedPos.get(node.id);
-          const el = nodeEls.get(node.id);
-          if (rp) {
-            rp.y += dy;
-            rp.frameBottom += dy;
-            const info = nodeBandMap.get(node.id);
-            if (info && !shiftedBands.has(info)) {
-              shiftedBands.add(info);
-              info.top += dy;
-              info.bottom += dy;
-            }
-          }
-          if (el && rp) el.style.top = `${rp.y}px`;
+    const branchOriginShiftMap = new Map();
+    const branchCorridorShiftMap = new Map();
+    let accumulatedLaneShift = 0;
+
+    for (let bandIdx = 0; bandIdx < spineBands.length; bandIdx++) {
+      const band = spineBands[bandIdx];
+      const originShift = accumulatedLaneShift;
+      if (originShift > 0) {
+        for (const rp of band.items) {
+          rp.y += originShift;
+          rp.frameBottom += originShift;
+          spineShiftY.set(rp.node.id, originShift);
+          const el = nodeEls.get(rp.node.id);
+          if (el) el.style.top = `${rp.y}px`;
         }
       }
-      const finalRect = {x:rect.x, y:rect.y + dy, width:rect.width, height:rect.height, dy};
-      branchRegionRects.set(branch.id, finalRect);
-      const regionEl = renderedRegionEls.get(branch.id);
-      if (regionEl) {
-        Object.assign(regionEl.style, {
-          left: `${finalRect.x}px`,
-          top: `${finalRect.y}px`,
-          width: `${finalRect.width}px`,
-          height: `${finalRect.height}px`,
-        });
+
+      const bandBranches = activeBranches.filter(b => (spineBandIndex.get(b.from) ?? 0) === bandIdx);
+      let belowSpineShift = 0;
+      let corridorShift = 0;
+
+      for (const branch of bandBranches) {
+        branchOriginShiftMap.set(branch.id, originShift);
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const node of branch.nodes) {
+          const rp = renderedPos.get(node.id);
+          if (!rp) continue;
+          minX = Math.min(minX, rp.x);
+          minY = Math.min(minY, rp.y);
+          maxX = Math.max(maxX, rp.x + rp.width);
+          maxY = Math.max(maxY, rp.y + rp.height);
+        }
+        if (!Number.isFinite(minX)) continue;
+        let rx = minX - padX;
+        const ry = minY - padTop;
+        let rw = (maxX - minX) + padX * 2;
+        const origin = renderedPos.get(branch.from);
+        const bx = branch.bounds?.x ?? 0, by = (branch.bounds?.y ?? 0) + originShift;
+        const bw = branch.bounds?.width ?? 0, bh = branch.bounds?.height ?? 0;
+        const shiftedMinY = minY + originShift;
+        const shiftedRy = ry + originShift;
+        const originOverlapsBounds = Boolean(
+          origin &&
+          origin.x + origin.width > bx && origin.x < bx + bw &&
+          origin.y + origin.height > by && origin.y < by + bh,
+        );
+        if (branch.bounds && !originOverlapsBounds && minX >= bx + padX - 1 && maxX <= bx + bw - padX + 1) {
+          rx = Math.min(rx, bx);
+          rw = Math.max(maxX + padX - rx, bw);
+        }
+        const rh = (maxY - minY) + padTop + padBottom;
+        const isBelowSpine = Boolean(origin && shiftedMinY > origin.y + 40);
+        rawRegions.set(branch.id, {x:rx, y:ry, width:rw, height:rh, isBelowSpine});
+        if (isBelowSpine) {
+          const corridorSafeBottom = (left, right, limitY) => {
+            let safe = 0;
+            for (const sr of band.items) {
+              if (sr.y >= limitY) continue;
+              if (sr.x < right && sr.x + sr.width > left) {
+                safe = Math.max(safe, Math.round(sr.y + sr.height + (sr.hasTriggers ? 8 : 2)));
+              }
+            }
+            return safe;
+          };
+          const spanLeft = Math.min(origin.x, rx);
+          const spanRight = Math.max(origin.x + origin.width, rx + rw);
+          let conflictBottom = origin.y + origin.height;
+          for (const sr of band.items) {
+            if (sr.y >= shiftedMinY) continue;
+            if (sr.node.id === branch.from || (sr.x < spanRight && sr.x + sr.width > spanLeft)) {
+              conflictBottom = Math.max(conflictBottom, sr.y + sr.height);
+            }
+          }
+          const minAllowedRy = conflictBottom + 56;
+          if (shiftedRy < minAllowedRy) {
+            belowSpineShift = Math.max(belowSpineShift, Math.ceil(minAllowedRy - shiftedRy));
+          }
+          for (const {edge, labelEl} of renderedEdgeRefs) {
+            if (edgeBranchMap.get(edge) !== branch) continue;
+            const esrc = renderedPos.get(edge.from);
+            const edst = renderedPos.get(edge.to);
+            if (esrc?.isSpine && edst && !edst.isSpine && edge.points.length >= 4 && edge.points[1][1] === edge.points[2][1]) {
+              const busY = edge.points[1][1] + originShift;
+              if (edge.points.at(-1)[1] > edge.points[0][1] && busY < by) {
+                const safeAy = Math.round(esrc.y + esrc.height + (esrc.hasTriggers ? 8 : 2));
+                const spanSafe = corridorSafeBottom(Math.min(edge.points[1][0], edge.points[2][0]), Math.max(edge.points[1][0], edge.points[2][0]), by);
+                const safeFloor = Math.max(safeAy, spanSafe);
+                const lblOnBus = Boolean(edge.labelAt && edge.labelAt[1] < edge.points[1][1] && (edge.points.length === 4 || Math.abs(edge.labelAt[1] - edge.points[1][1]) <= Math.abs(edge.labelAt[1] - (edge.points[3]?.[1] ?? edge.points[1][1]))));
+                const topPad = lblOnBus ? Math.max(16, (edge.points[1][1] - edge.labelAt[1]) + Math.ceil((labelEl?.offsetHeight || 24) / 2) + 8) : 16;
+                if (busY < safeFloor + topPad) {
+                  const need = Math.ceil(safeFloor + topPad - busY);
+                  if (busY < by - 40) corridorShift = Math.max(corridorShift, need);
+                  else belowSpineShift = Math.max(belowSpineShift, need);
+                }
+              }
+            } else if (esrc?.isSpine && edst && !edst.isSpine && edge.points.length === 2 && edge.label && labelEl?.offsetHeight) {
+              const safeAy = Math.round(esrc.y + esrc.height + (esrc.hasTriggers ? 8 : 2));
+              if (edge.points[1][1] + originShift <= by + 4 && shiftedRy < safeAy + labelEl.offsetHeight + 24) {
+                belowSpineShift = Math.max(belowSpineShift, Math.ceil(safeAy + labelEl.offsetHeight + 24 - shiftedRy));
+              }
+            } else if (esrc && !esrc.isSpine && edst?.isSpine && edge.points.length === 6 && edge.points[3][1] === edge.points[4][1]) {
+              const retBusY = edge.points[3][1] + originShift;
+              if (retBusY >= edge.points.at(-1)[1] + originShift && retBusY < by) {
+                const safeBy = Math.round(edst.y + edst.height + (edst.hasTriggers ? 8 : 2));
+                const spanSafe = corridorSafeBottom(Math.min(edge.points[3][0], edge.points[4][0]), Math.max(edge.points[3][0], edge.points[4][0]), by);
+                const safeFloor = Math.max(safeBy, spanSafe);
+                const topPad = labelEl?.offsetHeight ? Math.ceil(labelEl.offsetHeight / 2) + 8 : 16;
+                if (retBusY < safeFloor + topPad) corridorShift = Math.max(corridorShift, Math.ceil(safeFloor + topPad - retBusY));
+              }
+            }
+          }
+        }
+      }
+      belowSpineShift = Math.max(belowSpineShift, corridorShift);
+
+      let bandBottom = Math.max(...band.items.map(rp => rp.y + rp.height));
+      for (const branch of bandBranches) {
+        const rect = rawRegions.get(branch.id);
+        if (!rect) continue;
+        const extraDy = rect.isBelowSpine ? belowSpineShift : 0;
+        const dy = originShift + extraDy;
+        branchShiftMap.set(branch.id, dy);
+        branchCorridorShiftMap.set(branch.id, rect.isBelowSpine ? corridorShift : 0);
+        if (dy > 0) {
+          const shiftedBands = new Set();
+          for (const node of branch.nodes) {
+            const rp = renderedPos.get(node.id);
+            const el = nodeEls.get(node.id);
+            if (rp) {
+              rp.y += dy;
+              rp.frameBottom += dy;
+              const info = nodeBandMap.get(node.id);
+              if (info && !shiftedBands.has(info)) {
+                shiftedBands.add(info);
+                info.top += dy;
+                info.bottom += dy;
+              }
+            }
+            if (el && rp) el.style.top = `${rp.y}px`;
+          }
+        }
+        const finalRect = {x:rect.x, y:rect.y + dy, width:rect.width, height:rect.height, dy};
+        branchRegionRects.set(branch.id, finalRect);
+        const regionEl = renderedRegionEls.get(branch.id);
+        if (regionEl) {
+          Object.assign(regionEl.style, {
+            left: `${finalRect.x}px`,
+            top: `${finalRect.y}px`,
+            width: `${finalRect.width}px`,
+            height: `${finalRect.height}px`,
+          });
+        }
+        bandBottom = Math.max(bandBottom, finalRect.y + finalRect.height);
+      }
+
+      if (bandIdx + 1 < spineBands.length && bandBranches.length > 0) {
+        const nextBandTop = spineBands[bandIdx + 1].rawTop + accumulatedLaneShift;
+        const neededLanePush = Math.ceil(bandBottom + 72 - nextBandTop);
+        if (neededLanePush > 0) accumulatedLaneShift += neededLanePush;
       }
     }
 
@@ -2073,7 +2127,7 @@ function mountJourney(root, data, options = {}) {
     let maxH = data.graph.height;
     for (const spineNode of data.graph.nodes) {
       const sr = renderedPos.get(spineNode.id);
-      if (sr) maxH = Math.max(maxH, sr.y + sr.height + 40);
+      if (sr) maxH = Math.max(maxH, sr.y + sr.height + (accumulatedLaneShift > 0 ? 56 : 40));
     }
     for (const branch of activeBranches) {
       const rect = branchRegionRects.get(branch.id);
@@ -2092,12 +2146,46 @@ function mountJourney(root, data, options = {}) {
       const pts = edge.points.map(p => [p[0], p[1]]);
       const labelAt = edge.labelAt ? [edge.labelAt[0], edge.labelAt[1]] : null;
       const ownerBranch = edgeBranchMap.get(edge);
-      const dy = ownerBranch ? (branchShiftMap.get(ownerBranch.id) || 0) : 0;
-      const rawBoundY = ownerBranch?.bounds?.y ?? 0;
+      const originShift = ownerBranch ? (branchOriginShiftMap.get(ownerBranch.id) || 0) : 0;
+      const totalDy = ownerBranch ? (branchShiftMap.get(ownerBranch.id) || 0) : 0;
+      const dy = totalDy - originShift;
+      const corridorShift = ownerBranch ? (branchCorridorShiftMap.get(ownerBranch.id) || 0) : 0;
+      if (ownerBranch && originShift > 0) {
+        for (const p of pts) p[1] += originShift;
+        if (labelAt) labelAt[1] += originShift;
+      }
+      const rawBoundY = (ownerBranch?.bounds?.y ?? 0) + originShift;
       const src = renderedPos.get(edge.from);
       const dst = renderedPos.get(edge.to);
 
-      if (ownerBranch && src?.isSpine && dst && !dst.isSpine) {
+      if (!ownerBranch) {
+        const srcShift = spineShiftY.get(edge.from) || 0;
+        const dstShift = spineShiftY.get(edge.to) || 0;
+        if (srcShift || dstShift) {
+          if (srcShift === dstShift) {
+            for (const p of pts) p[1] += srcShift;
+            if (labelAt) labelAt[1] += srcShift;
+          } else {
+            const oldStartY = pts[0][1];
+            const oldEndY = pts[pts.length - 1][1];
+            pts[0][1] += srcShift;
+            pts[pts.length - 1][1] += dstShift;
+            if (pts.length === 4 && pts[1][1] === pts[2][1]) {
+              const oldMidY = pts[1][1];
+              const nextMidY = Math.round((pts[0][1] + pts[3][1]) / 2);
+              pts[1][1] = pts[2][1] = nextMidY;
+              if (labelAt) labelAt[1] += (nextMidY - oldMidY);
+            } else {
+              for (let i = 1; i < pts.length - 1; i++) {
+                pts[i][1] += Math.abs(pts[i][1] - oldStartY) <= Math.abs(pts[i][1] - oldEndY) ? srcShift : dstShift;
+              }
+              if (labelAt) {
+                labelAt[1] += Math.abs(labelAt[1] - oldStartY) <= Math.abs(labelAt[1] - oldEndY) ? srcShift : dstShift;
+              }
+            }
+          }
+        }
+      } else if (ownerBranch && src?.isSpine && dst && !dst.isSpine) {
         const isBelow = rawRegions.get(ownerBranch.id)?.isBelowSpine;
         const dstExtra = nodeExtraY.get(dst.node.id) || 0;
         const endAtBox = Math.abs(pts.at(-1)[1] - rawBoundY) <= 4;
@@ -2208,7 +2296,7 @@ function mountJourney(root, data, options = {}) {
           }
           pts[1][1] = pts[2][1] = targetEsc;
           const deltaEsc = targetEsc - origEsc;
-          const targetRet = origRet >= edge.points.at(-1)[1] ? origRet + dy : origRet;
+          const targetRet = origRet >= edge.points.at(-1)[1] + originShift ? origRet + dy : origRet;
           pts[3][1] = pts[4][1] = targetRet;
           const deltaRet = targetRet - origRet;
           if (labelAt) labelAt[1] += Math.abs(labelAt[1] - origEsc) <= Math.abs(labelAt[1] - origRet) ? deltaEsc : deltaRet;
@@ -2245,7 +2333,7 @@ function mountJourney(root, data, options = {}) {
           if (srcBand && dstBand && srcBand.idx !== dstBand.idx) {
             const upperBottom = srcBand.idx < dstBand.idx ? srcBand.bottom : dstBand.bottom;
             const lowerTop = srcBand.idx < dstBand.idx ? dstBand.top : srcBand.top;
-            if (upperBottom < lowerTop && (srcExtra || dstExtra || pts[0][1] !== edge.points[0][1] + dy || pts[3][1] !== edge.points[3][1] + dy || pts[1][1] < upperBottom + bandPad || pts[1][1] > lowerTop - bandPad)) {
+            if (upperBottom < lowerTop && (srcExtra || dstExtra || pts[0][1] !== edge.points[0][1] + totalDy || pts[3][1] !== edge.points[3][1] + totalDy || pts[1][1] < upperBottom + bandPad || pts[1][1] > lowerTop - bandPad)) {
               const oldMid = pts[1][1];
               const targetMid = Math.round((upperBottom + lowerTop) / 2);
               pts[1][1] = pts[2][1] = targetMid;

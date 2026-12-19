@@ -42,6 +42,7 @@ Options:
   --build <dir>            Also validate and export static site into <dir> (for layout)
   --base-dir <dir>         Base directory for resolving relative asset paths (for layout)
   --spine-gap <number>     Horizontal gap between main-spine nodes (for layout)
+  --lane-gap <number>      Vertical gap between lanes in multi-lane specs (for layout)
   --max-branch-cols <n>    Maximum columns inside auto-laid-out branches (for layout)
   --inspect                Inspect PNG/JPEG/WebP dimensions and SHA-256 checksums (for layout)
   -p, --port <number>      Port for preview server (default: 43192)
@@ -84,6 +85,11 @@ async function runLayout(filesArg, options) {
     const gap = Number(options.spineGap);
     if (!Number.isInteger(gap) || gap < 0) throw new Error(`Invalid --spine-gap: ${options.spineGap}`);
     layoutOpts.spineGap = gap;
+  }
+  if (options.laneGap !== undefined) {
+    const gap = Number(options.laneGap);
+    if (!Number.isInteger(gap) || gap < 0) throw new Error(`Invalid --lane-gap: ${options.laneGap}`);
+    layoutOpts.laneGap = gap;
   }
   if (options.maxBranchCols !== undefined) {
     const cols = Number(options.maxBranchCols);
@@ -283,6 +289,7 @@ export async function runCli(argv = process.argv.slice(2)) {
       build: { type: 'string' },
       'base-dir': { type: 'string' },
       'spine-gap': { type: 'string' },
+      'lane-gap': { type: 'string' },
       'max-branch-cols': { type: 'string' },
       inspect: { type: 'boolean', default: false },
       port: { type: 'string', short: 'p', default: '43192' },
@@ -311,6 +318,7 @@ export async function runCli(argv = process.argv.slice(2)) {
       build: values.build,
       baseDir: values['base-dir'],
       spineGap: values['spine-gap'],
+      laneGap: values['lane-gap'],
       maxBranchCols: values['max-branch-cols'],
       inspect: values.inspect,
     });

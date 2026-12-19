@@ -180,6 +180,18 @@ export interface LayoutBranchInput {
   edges?: LayoutEdgeInput[];
 }
 
+export interface LayoutLaneInput {
+  id?: string;
+  title?: string;
+  state?: string;
+  headerId?: string;
+  headerWidth?: number;
+  platform?: JourneyPlatform;
+  nodes: LayoutNodeInput[];
+  edges?: LayoutEdgeInput[];
+  branches?: LayoutBranchInput[];
+}
+
 export interface LayoutJourneySpec {
   id: string;
   title: string;
@@ -189,6 +201,7 @@ export interface LayoutJourneySpec {
   repo?: string;
   defaultProvenance?: Partial<Omit<CaptureProvenance, 'theme'>>;
   screens: Record<string, LayoutScreenInput>;
+  lanes?: LayoutLaneInput[];
   nodes?: LayoutNodeInput[];
   edges?: LayoutEdgeInput[];
   graph?: {
@@ -205,6 +218,7 @@ export interface LayoutJourneyOptions {
   baseDir?: string;
   defaultProvenance?: Partial<Omit<CaptureProvenance, 'theme'>>;
   spineGap?: number;
+  laneGap?: number;
   maxBranchCols?: number;
 }
 

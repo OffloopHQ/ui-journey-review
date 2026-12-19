@@ -410,6 +410,67 @@ before(async () => {
   const legacyBuilt = spawnSync('python3', [join(scripts, 'build.py'), join(legacySrc, 'journey.json'), '--output', legacySite], {encoding:'utf8'});
   assert.equal(legacyBuilt.status, 0, legacyBuilt.stderr);
 
+  const lanesSrc = join(work, 'lanes-src');
+  cpSync(example, lanesSrc, {recursive:true});
+  const lanesSpec = {
+    id: 'multi-lane-runtime',
+    title: 'Multi-Lane Runtime Test',
+    platform: 'desktop-web',
+    defaultProvenance: {
+      sourceRevision: 'rev-multi',
+      device: 'Chrome 1280x820',
+      runtime: 'Chrome',
+      locale: 'en',
+      captureDate: '2026-12-19T19:30:00+08:00',
+      fixture: true,
+    },
+    screens: {
+      overview: { title: 'Overview', variants: { light: { src: 'assets/outline-light.png' }, dark: { src: 'assets/outline-dark.png' } } },
+      zoom: { title: 'Zoom', variants: { light: { src: 'assets/zoom-light.png' }, dark: { src: 'assets/zoom-dark.png' } } },
+    },
+    lanes: [
+      {
+        id: 'lane1',
+        title: 'Lane 1 · Desktop',
+        nodes: [
+          { id: 'l1-a', kind: 'screen', screen: 'overview', title: 'Desktop 1', nextLabel: 'Continue' },
+          { id: 'l1-b', kind: 'screen', screen: 'zoom', title: 'Desktop 2' },
+        ],
+        branches: [
+          {
+            id: 'l1-branch',
+            from: 'l1-a',
+            title: 'Desktop modal',
+            action: 'Open modal',
+            nodes: [{ id: 'l1-m1', kind: 'screen', screen: 'zoom', title: 'Modal screen' }],
+          },
+        ],
+      },
+      {
+        id: 'lane2',
+        title: 'Lane 2 · Mobile',
+        nodes: [
+          { id: 'l2-a', kind: 'screen', screen: 'overview', title: 'Mobile 1', nextLabel: 'Next' },
+          { id: 'l2-b', kind: 'screen', screen: 'zoom', title: 'Mobile 2' },
+        ],
+        branches: [
+          {
+            id: 'l2-branch',
+            from: 'l2-a',
+            title: 'Mobile retry',
+            action: 'Open retry',
+            nodes: [{ id: 'l2-r1', kind: 'screen', screen: 'zoom', title: 'Retry screen' }],
+          },
+        ],
+      },
+    ],
+    edges: [{ from: 'l1-b', to: 'l2-b', label: 'Handoff' }],
+  };
+  writeFileSync(join(lanesSrc, 'spec.json'), JSON.stringify(lanesSpec));
+  const lanesSite = join(work, 'lanes-site');
+  const lanesBuilt = spawnSync('python3', [join(scripts, 'layout.py'), join(lanesSrc, 'spec.json'), '--output', join(lanesSrc, 'journey.json'), '--build', lanesSite], {encoding:'utf8'});
+  assert.equal(lanesBuilt.status, 0, lanesBuilt.stderr);
+
   const types = {'.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.png':'image/png', '.json':'application/json', '.woff2':'font/woff2'};
   server = createServer((request, response) => {
     const reqPath = normalize(decodeURIComponent(new URL(request.url, 'http://localhost').pathname)).replace(/^(\.\.[/\\])+/, '');
@@ -421,6 +482,9 @@ before(async () => {
     } else if (reqPath === '/legacy-overlap' || reqPath.startsWith('/legacy-overlap/')) {
       baseDir = legacySite;
       relPath = reqPath.slice('/legacy-overlap'.length) || '/';
+    } else if (reqPath === '/lanes' || reqPath.startsWith('/lanes/')) {
+      baseDir = lanesSite;
+      relPath = reqPath.slice('/lanes'.length) || '/';
     }
     const file = join(baseDir, relPath.endsWith('/') ? `${relPath}index.html` : relPath);
     if (!file.startsWith(baseDir) || !existsSync(file)) { response.writeHead(404).end(); return; }
@@ -1331,5 +1395,79 @@ describe('journey viewer interactions', {skip}, () => {
     assert.ok(defended.sideRow1LblClearance >= 4, `4-pt side-aligned spine->row1 gutter label clears tall row-0 sibling (got ${defended.sideRow1LblClearance}px)`);
     assert.ok(defended.retryLblClearance >= 4, `upward retry label clears tall row-0 sibling (got ${defended.retryLblClearance}px)`);
     assert.ok(defended.spineWrappedLblClearance >= 4, `wrapped horizontal edge label lifts off arrow (got ${defended.spineWrappedLblClearance}px)`);
+  }));
+
+  test('multi-lane layout stays compact when collapsed and pushes lower lanes clear when an upper branch expands', () => withPage('/lanes/', {width:1400, height:900}, async page => {
+    await page.evaluate(`document.fonts.ready`);
+    await page.waitFor(`document.querySelectorAll('.journey-node').length === 6`, 'all 6 lane nodes rendered');
+    await atFullSize(page);
+
+    const initial = await page.evaluate(`(() => {
+      const l1 = document.querySelector('#node-l1-a').getBoundingClientRect();
+      const l2 = document.querySelector('#node-l2-a').getBoundingClientRect();
+      const h2 = document.querySelector('#node-lane2-header').getBoundingClientRect();
+      return {
+        l1Bottom: l1.bottom,
+        l2Top: l2.top,
+        h2Top: h2.top,
+        gap: l2.top - l1.bottom,
+      };
+    })()`);
+    assert.ok(initial.gap >= 60 && initial.gap <= 220, `collapsed lanes stay compact (gap=${initial.gap}px)`);
+
+    // Expand Lane 1 branch -> Lane 2 and its edges must shift down clear of Lane 1's expanded branch.
+    await page.evaluate(`document.querySelector('#node-l1-a .branch-trigger').click()`);
+    await page.waitFor(`!!document.querySelector('.branch-region[data-branch="l1-branch"]')`, 'lane1 branch expanded');
+    await atFullSize(page);
+    await sleep(300);
+
+    const expanded1 = await page.evaluate(`(() => {
+      const r1 = document.querySelector('.branch-region[data-branch="l1-branch"]').getBoundingClientRect();
+      const l2 = document.querySelector('#node-l2-a').getBoundingClientRect();
+      const h2 = document.querySelector('#node-lane2-header').getBoundingClientRect();
+      const cross = document.querySelector('.connection[data-from="l1-b"][data-to="l2-b"]');
+      const canvasRect = document.querySelector('.journey-canvas').getBoundingClientRect();
+      const l2b = document.querySelector('#node-l2-b').getBoundingClientRect();
+      return {
+        clearance: l2.top - r1.bottom,
+        headerShifted: h2.top - ${initial.h2Top},
+        nodeShifted: l2.top - ${initial.l2Top},
+        crossEndDelta: Math.abs((canvasRect.top + cross.getPointAtLength(cross.getTotalLength()).y) - l2b.top),
+      };
+    })()`);
+    assert.ok(expanded1.clearance >= 60, `lane 2 shifts clear below lane 1 expanded branch (clearance=${expanded1.clearance}px)`);
+    assert.ok(expanded1.headerShifted > 200 && Math.abs(expanded1.headerShifted - expanded1.nodeShifted) <= 2, 'lane 2 header shifts rigidly with lane 2 nodes');
+    assert.ok(expanded1.crossEndDelta <= 4, `cross-lane edge tracks shifted lane 2 target (delta=${expanded1.crossEndDelta}px)`);
+
+    // Also expand Lane 2 branch simultaneously -> must sit cleanly below shifted Lane 2.
+    await page.evaluate(`document.querySelector('#node-l2-a .branch-trigger').click()`);
+    await page.waitFor(`!!document.querySelector('.branch-region[data-branch="l2-branch"]')`, 'lane2 branch expanded');
+    await atFullSize(page);
+    await sleep(300);
+
+    const expandedBoth = await page.evaluate(`(() => {
+      const r1 = document.querySelector('.branch-region[data-branch="l1-branch"]').getBoundingClientRect();
+      const l2 = document.querySelector('#node-l2-a').getBoundingClientRect();
+      const r2 = document.querySelector('.branch-region[data-branch="l2-branch"]').getBoundingClientRect();
+      return {
+        l2ClearOfR1: l2.top - r1.bottom,
+        r2ClearOfL2: r2.top - l2.bottom,
+      };
+    })()`);
+    assert.ok(expandedBoth.l2ClearOfR1 >= 60, `lane 2 stays clear of lane 1 branch (got ${expandedBoth.l2ClearOfR1}px)`);
+    assert.ok(expandedBoth.r2ClearOfL2 >= 40, `lane 2 branch sits cleanly below shifted lane 2 (got ${expandedBoth.r2ClearOfL2}px)`);
+
+    // Collapse Lane 1 branch -> Lane 2 pulls back up to compact initial position.
+    await page.evaluate(`document.querySelector('.branch-region[data-branch="l1-branch"] .branch-collapse').click()`);
+    await page.waitFor(`!document.querySelector('.branch-region[data-branch="l1-branch"]')`, 'lane1 branch collapsed');
+    await atFullSize(page);
+    await sleep(300);
+
+    const collapsedBack = await page.evaluate(`(() => {
+      const l1 = document.querySelector('#node-l1-a').getBoundingClientRect();
+      const l2 = document.querySelector('#node-l2-a').getBoundingClientRect();
+      return { gap: l2.top - l1.bottom };
+    })()`);
+    assert.ok(Math.abs(collapsedBack.gap - initial.gap) <= 2, `collapsing lane 1 restores compact gap (got ${collapsedBack.gap}px vs ${initial.gap}px)`);
   }));
 });
