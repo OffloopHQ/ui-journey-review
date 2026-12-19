@@ -16,7 +16,7 @@ Core user-generated exports built via `skills/ui-journey-review/scripts/build.py
 
 ## Generated Public Endpoints
 
-- `/` — Interactive canvas with complete SEO meta tags, Open Graph & Twitter/X cards (`/og-image.png`), adaptive Light/Dark SVG favicon (`/favicon.svg`), Schema.org JSON-LD (`WebSite`, `SoftwareApplication`, `SoftwareSourceCode`), static semantic HTML fallback for non-JS crawlers, and WebMCP (`document.modelContext`) tool registration.
+- `/` — Interactive canvas with complete SEO meta tags, Open Graph & Twitter/X cards (`/og-image.png`), SVG favicon (`/favicon.svg`), Schema.org JSON-LD (`WebSite`, `SoftwareApplication`, `SoftwareSourceCode`), static semantic HTML fallback for non-JS crawlers, and WebMCP (`document.modelContext`) tool registration.
 - `Accept: text/markdown` on `/` — Content-negotiated by Vercel directly to `/llms.txt` (`Vary: Accept`, RFC `Link` alternate headers).
 - `/llms.txt` & `/llms-full.txt` — Concise Agent Quickstart and complete flattened documentation context.
 - `/.well-known/agent-skills/index.json` — RFC Agent Skills Discovery (v0.2.0) manifest with cryptographic `sha256:` digest of `SKILL.md`.
