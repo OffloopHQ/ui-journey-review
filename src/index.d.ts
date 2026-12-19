@@ -41,6 +41,9 @@ export interface JourneyNode {
   title: string;
   state?: string;
   screen?: string;
+  platform?: JourneyPlatform;
+  /** Lane index (top to bottom) on main-graph nodes: set on every main node or on none. */
+  lane?: number;
   x: number;
   y: number;
   width?: number;
@@ -153,6 +156,7 @@ export interface LayoutNodeInput {
   title: string;
   state?: string;
   screen?: string;
+  platform?: JourneyPlatform;
   width?: number;
   x?: number;
   y?: number;

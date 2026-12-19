@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -567,5 +568,73 @@ describe('layoutJourney & defineJourney auto-layout engine', () => {
 
     await assert.rejects(() => validateJourney(spec, { baseDir: walkthroughDir }), /layout/);
     await assert.rejects(() => layoutJourney({ ...spec, nodes: [{ id: 'extra', kind: 'text', title: 'Extra' }] }, { baseDir: walkthroughDir }), /not both/);
+  });
+
+  test('routes cross-lane edges clear of every card, with separate tracks, and keeps lane platform, IDs, and gaps honest', async () => {
+    const provenance = { sourceRevision: 'r', device: 'd', runtime: 'c', locale: 'en', captureDate: '2026-12-20', fixture: true };
+    const variant = name => ({ src: `assets/${name}.png`, width: 1280, height: 820, sha256: 'a'.repeat(64), provenance });
+    const screens = { s: { title: 'S', variants: { light: variant('l'), dark: variant('d') } } };
+    const lane = (id, count = 3, extra = {}) => ({
+      id,
+      title: `Lane ${id}`,
+      nodes: Array.from({ length: count }, (_, i) => ({ id: `${id}${i + 1}`, kind: 'screen', screen: 's', title: `${id} ${i + 1}` })),
+      ...extra,
+    });
+    const spec = {
+      id: 'lanes',
+      title: 'Lanes',
+      screens,
+      lanes: [lane('a'), lane('b', 3, { platform: 'mobile' }), lane('c')],
+      edges: [
+        { from: 'a1', to: 'c1', label: 'Skips a lane' },
+        { from: 'a1', to: 'b2', label: 'First' },
+        { from: 'a2', to: 'b1', label: 'Second' },
+        { from: 'c3', to: 'a2', label: 'Back up' },
+        { from: 'a1', to: 'a2', label: 'A label long enough to widen this column' },
+      ],
+    };
+    const built = await layoutJourney(spec);
+    await validateJourney(built);
+    const nodes = new Map(built.graph.nodes.map(n => [n.id, n]));
+    assert.deepEqual(['a-header', 'a1', 'b1', 'c3'].map(id => nodes.get(id).lane), [0, 0, 1, 2]);
+    assert.equal(nodes.get('b1').platform, 'mobile');
+    assert.equal(nodes.get('a1').platform, undefined);
+
+    // Screen cards are at least as tall as their image, which is enough to catch a line through a card.
+    const imageHeight = n => (n.kind === 'screen' ? n.width * (820 / 1280) : 57);
+    const cross = built.graph.edges.filter(e => nodes.get(e.from).lane !== nodes.get(e.to).lane);
+    assert.equal(cross.length, 4);
+    for (const edge of cross) {
+      for (let i = 1; i < edge.points.length; i++) {
+        const [[x1, y1], [x2, y2]] = [edge.points[i - 1], edge.points[i]];
+        assert.ok(x1 === x2 || y1 === y2, 'segments stay orthogonal');
+        for (const n of nodes.values()) {
+          const hits = Math.max(x1, x2) > n.x && Math.min(x1, x2) < n.x + n.width && Math.max(y1, y2) > n.y + 1 && Math.min(y1, y2) < n.y + imageHeight(n);
+          assert.ok(!hits, `${edge.from}->${edge.to} clears ${n.id}`);
+        }
+      }
+    }
+    assert.equal(new Set(cross.map(e => e.labelAt.join())).size, 4, 'labels never share a position');
+    const links = built.graph.edges.filter(e => e.from === 'a1' && e.to === 'a2');
+    assert.equal(links.length, 1, 'a top-level edge replaces the automatic link');
+    assert.equal(links[0].label, 'A label long enough to widen this column');
+    assert.ok(nodes.get('a2').x - nodes.get('a1').x - nodes.get('a1').width > 104, 'and its label widens the column');
+
+    const withLane = patch => ({ ...spec, edges: [], lanes: [lane('a'), { ...lane('b'), ...patch }] });
+    await assert.rejects(() => layoutJourney(withLane({ platform: 'ios' })), /Lane 2 platform must be desktop-web or mobile/);
+    await assert.rejects(() => layoutJourney(withLane({ id: '1-desktop' })), /Lane 2 header needs a CSS-safe node ID/);
+    await assert.rejects(() => layoutJourney(withLane({ headerWidth: 0 })), /Lane 2 headerWidth/);
+    await assert.rejects(() => layoutJourney(spec, { laneGap: -1 }), /laneGap must be a non-negative number/);
+    await assert.rejects(
+      () => layoutJourney(withLane({ branches: [{ id: 'x', from: 'b1', title: 'X', action: 'X', nodes: [{ id: 'x1', kind: 'text', title: 'X' }], edges: [{ from: 'x1', to: 'a1' }] }] })),
+      /Branch x edge crosses lanes: x1 -> a1/,
+    );
+    const partial = structuredClone(built);
+    delete partial.graph.nodes[0].lane;
+    await assert.rejects(() => validateJourney(partial), /lane must be a nonnegative integer on every main node or on none/);
+
+    const py = spawnSync('python3', ['-c', 'import sys, json\nsys.path.insert(0, sys.argv[1])\nfrom layout import layout_journey\nprint(json.dumps(layout_journey(json.load(sys.stdin))))', path.join(ROOT, 'skills/ui-journey-review/scripts')], { input: JSON.stringify(spec), encoding: 'utf8' });
+    assert.equal(py.status, 0, py.stderr);
+    assert.deepEqual(JSON.parse(py.stdout), JSON.parse(JSON.stringify(built)), 'Python and JavaScript lay lanes out identically');
   });
 });

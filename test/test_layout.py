@@ -753,6 +753,18 @@ class SkillLayoutAndCliTests(unittest.TestCase):
 
         # Duplicate node IDs across lanes rejected.
         dup_spec = json.loads(json.dumps(spec))
+        self.assertEqual([nodes_by_id[i]['lane'] for i in ('lane1-header', 'l1-a', 'l2-a')], [0, 0, 1])
+        for patch, message in (
+            ({'platform': 'ios'}, 'Lane 2 platform must be desktop-web or mobile'),
+            ({'id': '2nd'}, 'Lane 2 header needs a CSS-safe node ID'),
+            ({'headerWidth': 0}, 'Lane 2 headerWidth'),
+        ):
+            bad_spec = json.loads(json.dumps(spec))
+            bad_spec['lanes'][1].update(patch)
+            with self.assertRaisesRegex(ValueError, message):
+                layout_journey(bad_spec, base_dir=EXAMPLE_DIR)
+        with self.assertRaisesRegex(ValueError, 'laneGap must be a non-negative number'):
+            layout_journey(spec, base_dir=EXAMPLE_DIR, lane_gap=-200)
         dup_spec['lanes'][1]['nodes'][0]['id'] = 'l1-a'
         with self.assertRaisesRegex(ValueError, 'Duplicate node ID'):
             layout_journey(dup_spec, base_dir=EXAMPLE_DIR)

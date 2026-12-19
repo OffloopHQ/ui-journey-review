@@ -442,13 +442,17 @@ before(async () => {
             from: 'l1-a',
             title: 'Desktop modal',
             action: 'Open modal',
-            nodes: [{ id: 'l1-m1', kind: 'screen', screen: 'zoom', title: 'Modal screen' }],
+            nodes: [
+              { id: 'l1-m1', kind: 'screen', screen: 'zoom', title: 'Modal screen' },
+              { id: 'l1-m2', kind: 'screen', screen: 'zoom', title: 'Modal done' },
+            ],
           },
         ],
       },
       {
         id: 'lane2',
         title: 'Lane 2 · Mobile',
+        platform: 'mobile',
         nodes: [
           { id: 'l2-a', kind: 'screen', screen: 'overview', title: 'Mobile 1', nextLabel: 'Next' },
           { id: 'l2-b', kind: 'screen', screen: 'zoom', title: 'Mobile 2' },
@@ -464,12 +468,20 @@ before(async () => {
         ],
       },
     ],
-    edges: [{ from: 'l1-b', to: 'l2-b', label: 'Handoff' }],
+    edges: [{ from: 'l1-b', to: 'l2-b', label: 'Handoff' }, { from: 'l2-a', to: 'l1-a' }],
   };
   writeFileSync(join(lanesSrc, 'spec.json'), JSON.stringify(lanesSpec));
   const lanesSite = join(work, 'lanes-site');
   const lanesBuilt = spawnSync('python3', [join(scripts, 'layout.py'), join(lanesSrc, 'spec.json'), '--output', join(lanesSrc, 'journey.json'), '--build', lanesSite], {encoding:'utf8'});
   assert.equal(lanesBuilt.status, 0, lanesBuilt.stderr);
+
+  // The same coordinates without `lane`, as any hand-authored journey: its main graph must never move.
+  const fixedJourney = JSON.parse(readFileSync(join(lanesSrc, 'journey.json'), 'utf8'));
+  for (const node of fixedJourney.graph.nodes) delete node.lane;
+  writeFileSync(join(lanesSrc, 'fixed.json'), JSON.stringify(fixedJourney));
+  const fixedSite = join(work, 'fixed-site');
+  const fixedBuilt = spawnSync('python3', [join(scripts, 'build.py'), join(lanesSrc, 'fixed.json'), '--output', fixedSite], {encoding:'utf8'});
+  assert.equal(fixedBuilt.status, 0, fixedBuilt.stderr);
 
   const types = {'.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.png':'image/png', '.json':'application/json', '.woff2':'font/woff2'};
   server = createServer((request, response) => {
@@ -485,6 +497,9 @@ before(async () => {
     } else if (reqPath === '/lanes' || reqPath.startsWith('/lanes/')) {
       baseDir = lanesSite;
       relPath = reqPath.slice('/lanes'.length) || '/';
+    } else if (reqPath === '/fixed' || reqPath.startsWith('/fixed/')) {
+      baseDir = fixedSite;
+      relPath = reqPath.slice('/fixed'.length) || '/';
     }
     const file = join(baseDir, relPath.endsWith('/') ? `${relPath}index.html` : relPath);
     if (!file.startsWith(baseDir) || !existsSync(file)) { response.writeHead(404).end(); return; }
@@ -1469,5 +1484,68 @@ describe('journey viewer interactions', {skip}, () => {
       return { gap: l2.top - l1.bottom };
     })()`);
     assert.ok(Math.abs(collapsedBack.gap - initial.gap) <= 2, `collapsing lane 1 restores compact gap (got ${collapsedBack.gap}px vs ${initial.gap}px)`);
+  }));
+
+  // Canvas-space length of every main edge that runs behind a card or an open branch, plus labels on top of one.
+  const LANE_CONFLICTS = `(() => {
+    const box = el => ({id:el.dataset.node || el.dataset.branch, x:el.offsetLeft, y:el.offsetTop, w:el.offsetWidth, h:el.offsetHeight});
+    const boxes = [...document.querySelectorAll('.journey-node, .branch-region')].map(box);
+    const main = new Set([...document.querySelectorAll('.journey-node:not(.branch-node)')].map(el => el.dataset.node));
+    const found = [];
+    for (const path of document.querySelectorAll('path.connection')) {
+      const {from, to} = path.dataset;
+      if (!main.has(from) || !main.has(to)) continue;
+      for (const b of boxes) {
+        let inside = 0;
+        for (let at = 0; at <= path.getTotalLength(); at += 4) {
+          const p = path.getPointAtLength(at);
+          if (p.x > b.x + 4 && p.x < b.x + b.w - 4 && p.y > b.y + 4 && p.y < b.y + b.h - 4) inside += 4;
+        }
+        if (inside > 8) found.push(from + '->' + to + ' through ' + b.id + ' for ' + inside + 'px');
+      }
+    }
+    for (const label of document.querySelectorAll('.edge-label')) {
+      if (!main.has(label.dataset.from) || !main.has(label.dataset.to)) continue;
+      const x = parseFloat(label.style.left), y = parseFloat(label.style.top), w = label.offsetWidth / 2, h = label.offsetHeight / 2;
+      for (const b of boxes) if (x + w > b.x && x - w < b.x + b.w && y + h > b.y && y - h < b.y + b.h) found.push(label.textContent + ' over ' + b.id);
+    }
+    return found;
+  })()`;
+
+  test('edges between lanes go around an open branch, and a saved view follows its lane', () => withPage('/lanes/', {width:1400, height:900, reducedMotion:true}, async page => {
+    await page.evaluate(`document.fonts.ready`);
+    const toggle = async id => {
+      await page.evaluate(`document.querySelector('#node-${id} .branch-trigger').click()`);
+      await page.waitForSettle();
+    };
+    const triggerTop = id => page.evaluate(`document.querySelector('#node-${id} .branch-trigger').getBoundingClientRect().top`);
+    assert.equal(await page.evaluate(`document.querySelector('#node-l2-a .screen-button').dataset.platform`), 'mobile', 'lane platform shapes its cards');
+    assert.equal(await page.evaluate(`document.querySelector('#node-l1-a .screen-button').dataset.platform`), 'desktop-web');
+    assert.deepEqual(await page.evaluate(LANE_CONFLICTS), [], 'collapsed lanes');
+    const paths = `[...document.querySelectorAll('path.connection')].map(path => path.getAttribute('d')).join('|')`;
+    const before = await page.evaluate(paths);
+
+    await toggle('l1-a');
+    assert.deepEqual(await page.evaluate(LANE_CONFLICTS), [], 'lane 1 branch open');
+    await page.bringIntoView('#node-l2-a .branch-trigger');
+    await page.waitForSettle();
+    const seenAt = await triggerTop('l2-a');
+    await toggle('l2-a');
+    assert.deepEqual(await page.evaluate(LANE_CONFLICTS), [], 'both branches open');
+    // Closing lane 1 pulls lane 2 up, so lane 2's saved view has to follow it.
+    await toggle('l1-a');
+    await toggle('l2-a');
+    const restoredAt = await triggerTop('l2-a');
+    assert.ok(Math.abs(restoredAt - seenAt) <= 1, `lane 2 trigger returns to ${seenAt} (got ${restoredAt})`);
+    assert.equal(await page.evaluate(paths), before, 'collapsing restores every route');
+  }));
+
+  test('a journey without lanes keeps its main nodes where they were authored', () => withPage('/fixed/', {width:1400, height:900, reducedMotion:true}, async page => {
+    await page.evaluate(`document.fonts.ready`);
+    const tops = `[...document.querySelectorAll('.journey-node:not(.branch-node)')].map(el => el.style.top).join()`;
+    const before = await page.evaluate(tops);
+    await page.evaluate(`document.querySelector('#node-l1-a .branch-trigger').click()`);
+    await page.waitFor(`!!document.querySelector('.branch-region[data-branch="l1-branch"]')`, 'branch expanded');
+    assert.equal(await page.evaluate(tops), before);
   }));
 });

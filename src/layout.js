@@ -12,6 +12,12 @@ const SPINE_GAP = 104;
 const LANE_GAP = 104;
 const LANE_HEADER_W = 240;
 const LANE_HEADER_GAP = 72;
+const LANE_TRACK_BOTTOM = 24;
+const LANE_TRACK_GAP = 14;
+const LANE_EXIT_OFFSET = 16;
+const LANE_EXIT_STEP = 8;
+const LANE_CHANNEL_PAD = 14;
+const LANE_CHANNEL_OFFSET = 22;
 const BRANCH_COL_GAP = 56;
 const BRANCH_LABELED_COL_GAP = 104;
 const BRANCH_ROW_GAP = 60;
@@ -31,6 +37,9 @@ const CANVAS_PAD_Y = 56;
 
 const NARROW_CHARS = new Set("ilIjtfr.,;:'|![]()/\\ ");
 const WIDE_CHARS = new Set('MWGOQDmw@%&#_→←×—–');
+
+const PLATFORMS = new Set(['desktop-web', 'mobile']);
+const NODE_ID = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 /**
  * Identity helper for strongly typed Journey v2 specs in TypeScript / JSDoc.
@@ -154,7 +163,7 @@ function defaultWidthForNode(node, screens, defaultPlatform) {
   if (node.kind === 'decision') return DEFAULT_DECISION_W;
   if (node.kind === 'text') return DEFAULT_TEXT_W;
   const screen = screens[node.screen];
-  const platform = screen?.platform ?? defaultPlatform ?? 'desktop-web';
+  const platform = node.platform ?? screen?.platform ?? defaultPlatform ?? 'desktop-web';
   return platform === 'mobile' ? DEFAULT_MOBILE_W : DEFAULT_DESKTOP_W;
 }
 
@@ -349,7 +358,9 @@ function routeBranchEdge(
 function layoutLane({
   spineSpec,
   rawMainEdges,
+  extraEdges = [],
   laneBranches,
+  foreignSpineIds = null,
   screens,
   defaultPlatform,
   startX,
@@ -416,18 +427,17 @@ function layoutLane({
     let stepGap = spineGap;
     if (i < measuredSpine.length - 1) {
       const nextNode = measuredSpine[i + 1].node;
-      if (Array.isArray(rawMainEdges)) {
-        for (const edge of rawMainEdges) {
-          if (
-            edge.label &&
-            ((edge.from === item.node.id && edge.to === nextNode.id) ||
-              (edge.from === nextNode.id && edge.to === item.node.id))
-          ) {
-            stepGap = Math.max(stepGap, edgeGapForLabel(edge.label, spineGap));
-          }
-        }
-      } else if (item.node.nextLabel) {
+      if (!Array.isArray(rawMainEdges) && item.node.nextLabel) {
         stepGap = edgeGapForLabel(item.node.nextLabel, spineGap);
+      }
+      for (const edge of [...(Array.isArray(rawMainEdges) ? rawMainEdges : []), ...extraEdges]) {
+        if (
+          edge.label &&
+          ((edge.from === item.node.id && edge.to === nextNode.id) ||
+            (edge.from === nextNode.id && edge.to === item.node.id))
+        ) {
+          stepGap = Math.max(stepGap, edgeGapForLabel(edge.label, spineGap));
+        }
       }
     }
     cursorX = x + item.width + stepGap;
@@ -437,7 +447,7 @@ function layoutLane({
   const spineEdges = [];
   if (placedHeader && laneBodyNodes.length > 0) {
     const hasExplicitHeaderEdge =
-      Array.isArray(rawMainEdges) && rawMainEdges.some(edge => edge.from === placedHeader.id);
+      [...(Array.isArray(rawMainEdges) ? rawMainEdges : []), ...extraEdges].some(edge => edge.from === placedHeader.id);
     if (!hasExplicitHeaderEdge) {
       const firstNode = laneBodyNodes[0];
       spineEdges.push({
@@ -448,6 +458,8 @@ function layoutLane({
     }
   }
 
+  // A top-level edge between consecutive nodes replaces their automatic link instead of doubling it.
+  const replacedLinks = new Set();
   if (Array.isArray(rawMainEdges)) {
     for (const edge of rawMainEdges) {
       if (Array.isArray(edge.points) && edge.points.length >= 2) {
@@ -478,14 +490,35 @@ function layoutLane({
       const x1 = a.x + a.width;
       const x2 = b.x;
       const y = spineCenterY;
-      const label = a.nextLabel;
-      const edge = { from: a.id, to: b.id, points: [[x1, y], [x2, y]] };
+      const override = extraEdges.find(edge => edge.from === a.id && edge.to === b.id);
+      if (override) replacedLinks.add(override);
+      if (Array.isArray(override?.points) && override.points.length >= 2) {
+        spineEdges.push(override);
+        continue;
+      }
+      const label = override?.label || a.nextLabel;
+      const edge = { ...(override || {}), from: a.id, to: b.id, points: [[x1, y], [x2, y]] };
       if (label) {
         edge.label = label;
-        edge.labelAt = [Math.round((x1 + x2) / 2), horizontalLabelY(y, label)];
+        edge.labelAt = override?.labelAt ?? [Math.round((x1 + x2) / 2), horizontalLabelY(y, label)];
       }
       spineEdges.push(edge);
     }
+  }
+  for (const edge of extraEdges) {
+    if (replacedLinks.has(edge)) continue;
+    if (Array.isArray(edge.points) && edge.points.length >= 2) {
+      spineEdges.push(edge);
+      continue;
+    }
+    const routed = routeSameLaneEdge(spineById.get(edge.from), spineById.get(edge.to), {
+      srcHasBranches: (actionsBySpineId.get(edge.from) || []).length > 0,
+      dstHasBranches: (actionsBySpineId.get(edge.to) || []).length > 0,
+      label: edge.label || '',
+    });
+    const built = { ...edge, points: routed.points };
+    if (edge.label && !edge.labelAt) built.labelAt = routed.labelAt;
+    spineEdges.push(built);
   }
 
   // Strip helper-only `nextLabel` if present.
@@ -648,6 +681,9 @@ function layoutLane({
         const fromSpine = spineById.get(edge.from);
         const from = branchNodeById.get(edge.from) || fromSpine;
         const to = branchNodeById.get(edge.to) || spineById.get(edge.to);
+        if ((!from && foreignSpineIds?.has(edge.from)) || (!to && foreignSpineIds?.has(edge.to))) {
+          throw new Error(`Branch ${branch.id} edge crosses lanes: ${edge.from} -> ${edge.to}; branch edges without points must stay inside their own lane`);
+        }
         if (!from || !to) throw new Error(`Branch ${branch.id} edge references unknown node: ${edge.from} -> ${edge.to}`);
         const isFromSpine = Boolean(fromSpine && !branchNodeById.has(edge.from));
         const toSpine = spineById.get(edge.to);
@@ -720,7 +756,7 @@ function layoutLane({
   };
 }
 
-function routeCrossLaneEdge(src, dst, { srcHasBranches = false, dstHasBranches = false, label = '' } = {}) {
+function routeSameLaneEdge(src, dst, { srcHasBranches = false, dstHasBranches = false, label = '' } = {}) {
   const overlapTop = Math.max(src.node.y, dst.node.y);
   const overlapBot = Math.min(src.node.y + src.height, dst.node.y + dst.height);
   if (overlapTop < overlapBot) {
@@ -756,6 +792,79 @@ function routeCrossLaneEdge(src, dst, { srcHasBranches = false, dstHasBranches =
   };
 }
 
+/** Vertical x that clears every `[left, right]` obstacle with the least sideways travel between `ax` and `bx`. */
+function laneChannelX(ax, bx, obstacles) {
+  const isClear = x =>
+    x >= 8 && obstacles.every(([left, right]) => x <= left - LANE_CHANNEL_PAD || x >= right + LANE_CHANNEL_PAD);
+  const candidates = [ax, bx, ...obstacles.flatMap(([left, right]) => [left - LANE_CHANNEL_OFFSET, right + LANE_CHANNEL_OFFSET])];
+  let best = null;
+  let bestCost = Infinity;
+  for (const x of candidates) {
+    const cost = Math.abs(ax - x) + Math.abs(x - bx);
+    if (cost < bestCost && isClear(x)) {
+      best = x;
+      bestCost = cost;
+    }
+  }
+  return best;
+}
+
+/**
+ * Route between lanes through the gutters only: leave the upper card, pass any lanes in between in a
+ * clear vertical channel, and turn on this edge's own track in the gutter above the lower lane.
+ */
+function routeCrossLaneEdge(cross, lanes, usedChannels) {
+  const { edge, upper, lower, downward, track, exit } = cross;
+  const upperItem = lanes[upper].spineById.get(downward ? edge.from : edge.to);
+  const lowerItem = lanes[lower].spineById.get(downward ? edge.to : edge.from);
+  const hasTriggers = (lanes[upper].actionsBySpineId.get(upperItem.node.id) || []).length > 0;
+  const ax = Math.round(upperItem.node.x + upperItem.node.width / 2);
+  const bx = Math.round(lowerItem.node.x + lowerItem.node.width / 2);
+  const ay = upperItem.node.y + (hasTriggers ? upperItem.totalHeight + BRANCH_ENTRY_CLEARANCE : upperItem.height);
+  const obstacles = [];
+  for (let k = upper + 1; k < lower; k++) {
+    for (const node of lanes[k].nodes) obstacles.push([Math.round(node.x), Math.round(node.x + node.width)]);
+  }
+  for (const used of usedChannels) {
+    if (used.upper < lower && upper < used.lower) obstacles.push([used.x, used.x]);
+  }
+  const cx = lower - upper === 1 ? ax : laneChannelX(ax, bx, obstacles);
+  if (cx !== ax) usedChannels.push({ x: cx, upper, lower });
+  const exitY = lanes[upper].spineBottom + exit;
+  const trackY = lanes[lower].top - track;
+  const points = [[ax, ay]];
+  if (cx !== ax) points.push([ax, exitY], [cx, exitY]);
+  if (cx !== bx) points.push([cx, trackY], [bx, trackY]);
+  points.push([bx, lowerItem.node.y]);
+  if (!downward) points.reverse();
+  const labelAt =
+    cx !== bx
+      ? [Math.round((cx + bx) / 2), horizontalLabelY(trackY, edge.label)]
+      : [bx, trackY - Math.ceil(estimateEdgeLabelSize(edge.label).height / 2)];
+  return { points, labelAt };
+}
+
+function laneHeaderId(lane, laneIdx) {
+  return lane.headerId || (lane.id ? `${lane.id}-header` : `lane-${laneIdx + 1}-header`);
+}
+
+function validateLane(lane, laneIdx) {
+  const name = `Lane ${laneIdx + 1}`;
+  if (!lane || typeof lane !== 'object' || !Array.isArray(lane.nodes) || !lane.nodes.length) {
+    throw new Error(`${name} requires at least one node`);
+  }
+  if (lane.title != null && typeof lane.title !== 'string') throw new Error(`${name} title must be text`);
+  if (lane.platform != null && !PLATFORMS.has(lane.platform)) {
+    throw new Error(`${name} platform must be desktop-web or mobile`);
+  }
+  if (lane.headerWidth != null && !(Number.isFinite(lane.headerWidth) && lane.headerWidth > 0)) {
+    throw new Error(`${name} headerWidth must be a positive number`);
+  }
+  if (lane.title && !NODE_ID.test(laneHeaderId(lane, laneIdx))) {
+    throw new Error(`${name} header needs a CSS-safe node ID, not "${laneHeaderId(lane, laneIdx)}"; change the lane id or set headerId`);
+  }
+}
+
 /**
  * Compute non-overlapping spine, lane, edge, and branch coordinates and hydrate screenshot dimensions & SHA-256.
  * @param {Record<string, any>} spec
@@ -775,7 +884,7 @@ export async function layoutJourney(spec, options = {}) {
   });
 
   const rawLanes = spec.lanes;
-  const hasSingleNodes = spec.nodes !== undefined || spec.graph?.nodes !== undefined;
+  const hasSingleNodes = spec.nodes != null || spec.graph?.nodes != null;
 
   let cleanSpineNodes;
   let spineEdges;
@@ -783,19 +892,18 @@ export async function layoutJourney(spec, options = {}) {
   let canvasMaxX;
   let canvasMaxY;
 
-  if (rawLanes !== undefined) {
+  if (rawLanes != null) {
     if (hasSingleNodes) {
       throw new Error('layoutJourney accepts either lanes or top-level nodes/graph.nodes, not both');
     }
     if (!Array.isArray(rawLanes) || !rawLanes.length) {
       throw new Error('layoutJourney lanes must be a non-empty array');
     }
+    if (!(Number.isFinite(laneGap) && laneGap >= 0)) throw new Error('laneGap must be a non-negative number');
 
     const laneNodeOwner = new Map();
     rawLanes.forEach((lane, laneIdx) => {
-      if (!lane || typeof lane !== 'object' || !Array.isArray(lane.nodes) || !lane.nodes.length) {
-        throw new Error(`Lane ${laneIdx + 1} requires at least one node`);
-      }
+      validateLane(lane, laneIdx);
       for (const node of lane.nodes) {
         if (laneNodeOwner.has(node.id)) {
           throw new Error(`Duplicate node ID across lanes: ${node.id}`);
@@ -812,6 +920,41 @@ export async function layoutJourney(spec, options = {}) {
       }
       topBranchesByLane[owner].push(branch);
     }
+    rawLanes.forEach((lane, laneIdx) => {
+      const headerId = laneHeaderId(lane, laneIdx);
+      if (lane.title && laneNodeOwner.has(headerId)) throw new Error(`Duplicate node ID: ${headerId}`);
+      if (lane.title) laneNodeOwner.set(headerId, laneIdx);
+    });
+
+    // Top-level edges inside one lane belong to that lane; the rest get their own track in the gutter above
+    // the lower lane, and that gutter grows when its tracks and labels need more than `laneGap`.
+    const sameLaneEdges = Array.from({ length: rawLanes.length }, () => []);
+    const topEdges = [];
+    const trackTop = rawLanes.map(() => LANE_TRACK_BOTTOM);
+    const exitCount = rawLanes.map(() => 0);
+    const rawTopEdges = spec.edges ?? spec.graph?.edges;
+    for (const edge of Array.isArray(rawTopEdges) ? rawTopEdges : []) {
+      const from = laneNodeOwner.get(edge.from);
+      const to = laneNodeOwner.get(edge.to);
+      const hasPoints = Array.isArray(edge.points) && edge.points.length >= 2;
+      if (!hasPoints && (from === undefined || to === undefined)) {
+        throw new Error(`Edge references unknown node: ${edge.from} -> ${edge.to}`);
+      }
+      if (from !== undefined && from === to) {
+        sameLaneEdges[from].push(edge);
+        continue;
+      }
+      if (hasPoints) {
+        topEdges.push({ edge });
+        continue;
+      }
+      const upper = Math.min(from, to);
+      const lower = Math.max(from, to);
+      const track = trackTop[lower];
+      trackTop[lower] += (edge.label ? estimateEdgeLabelSize(edge.label).height + 7 : 0) + LANE_TRACK_GAP;
+      const exit = LANE_EXIT_OFFSET + (lower - upper > 1 ? exitCount[upper]++ * LANE_EXIT_STEP : 0);
+      topEdges.push({ edge, upper, lower, downward: from === upper, track, exit, routed: true });
+    }
 
     const hasAnyHeader = rawLanes.some(lane => Boolean(lane.title));
     const maxHeaderW = hasAnyHeader
@@ -822,23 +965,25 @@ export async function layoutJourney(spec, options = {}) {
     cleanSpineNodes = [];
     spineEdges = [];
     placedBranches = [];
-    const allSpineById = new Map();
-    const allActionsBySpineId = new Map();
+    const placedLanes = [];
     const seenNodeIds = new Set();
     const seenBranchIds = new Set();
     let cursorY = CANVAS_PAD_Y;
     canvasMaxX = CANVAS_PAD_X * 2;
-    let lastSpineBottom = CANVAS_PAD_Y;
+    canvasMaxY = CANVAS_PAD_Y * 2;
 
     for (let laneIdx = 0; laneIdx < rawLanes.length; laneIdx++) {
       const lane = rawLanes[laneIdx];
-      const lanePlatform = lane.platform ?? defaultPlatform;
       const laneBranches = [...(lane.branches || []), ...topBranchesByLane[laneIdx]];
+      // Screens without their own platform carry the lane's, so the viewer shapes their cards to match.
+      const withPlatform = node =>
+        lane.platform && node.kind === 'screen' && !node.platform && !screens[node.screen]?.platform
+          ? { ...node, platform: lane.platform }
+          : node;
       let headerSpec = null;
       if (lane.title) {
-        const headerId = lane.headerId || (lane.id ? `${lane.id}-header` : `lane-${laneIdx + 1}-header`);
         headerSpec = {
-          id: headerId,
+          id: laneHeaderId(lane, laneIdx),
           kind: 'text',
           title: lane.title,
           width: lane.headerWidth ?? LANE_HEADER_W,
@@ -847,11 +992,13 @@ export async function layoutJourney(spec, options = {}) {
       }
 
       const res = layoutLane({
-        spineSpec: lane.nodes,
+        spineSpec: lane.nodes.map(withPlatform),
         rawMainEdges: lane.edges,
-        laneBranches,
+        extraEdges: sameLaneEdges[laneIdx],
+        laneBranches: laneBranches.map(branch => ({ ...branch, nodes: (branch.nodes || []).map(withPlatform) })),
+        foreignSpineIds: laneNodeOwner,
         screens,
-        defaultPlatform: lanePlatform,
+        defaultPlatform: lane.platform ?? defaultPlatform,
         startX: spineStartX,
         startY: cursorY,
         spineGap,
@@ -859,6 +1006,7 @@ export async function layoutJourney(spec, options = {}) {
         headerSpec,
         headerX: CANVAS_PAD_X,
       });
+      placedLanes.push({ ...res, top: cursorY });
 
       for (const n of res.nodes) {
         if (seenNodeIds.has(n.id)) throw new Error(`Duplicate node ID: ${n.id}`);
@@ -873,38 +1021,30 @@ export async function layoutJourney(spec, options = {}) {
         }
       }
 
-      cleanSpineNodes.push(...res.nodes);
+      // The explicit lane index lets the viewer move whole lanes without guessing them from coordinates.
+      cleanSpineNodes.push(...res.nodes.map(node => ({ ...node, lane: laneIdx })));
       spineEdges.push(...res.edges);
       placedBranches.push(...res.branches);
-      for (const [k, v] of res.spineById) allSpineById.set(k, v);
-      for (const [k, v] of res.actionsBySpineId) allActionsBySpineId.set(k, v);
       canvasMaxX = Math.max(canvasMaxX, res.spineMaxX + CANVAS_PAD_X);
-      lastSpineBottom = res.spineBottom;
-      cursorY = res.spineBottom + laneGap;
-    }
-
-    const rawTopEdges = spec.edges ?? spec.graph?.edges;
-    if (Array.isArray(rawTopEdges)) {
-      for (const edge of rawTopEdges) {
-        if (Array.isArray(edge.points) && edge.points.length >= 2) {
-          spineEdges.push(edge);
-          continue;
-        }
-        const src = allSpineById.get(edge.from);
-        const dst = allSpineById.get(edge.to);
-        if (!src || !dst) throw new Error(`Edge references unknown node: ${edge.from} -> ${edge.to}`);
-        const routed = routeCrossLaneEdge(src, dst, {
-          srcHasBranches: (allActionsBySpineId.get(edge.from) || []).length > 0,
-          dstHasBranches: (allActionsBySpineId.get(edge.to) || []).length > 0,
-          label: edge.label || '',
-        });
-        const built = { ...edge, points: routed.points };
-        if (edge.label && !edge.labelAt) built.labelAt = routed.labelAt;
-        spineEdges.push(built);
+      canvasMaxY = Math.max(canvasMaxY, res.spineBottom + CANVAS_PAD_Y);
+      if (laneIdx + 1 < rawLanes.length) {
+        const exits = exitCount[laneIdx] ? LANE_EXIT_OFFSET + exitCount[laneIdx] * LANE_EXIT_STEP : 0;
+        const tracks = trackTop[laneIdx + 1] > LANE_TRACK_BOTTOM ? trackTop[laneIdx + 1] + LANE_EXIT_OFFSET : 0;
+        cursorY = res.spineBottom + Math.max(laneGap, exits + tracks);
       }
     }
 
-    canvasMaxY = lastSpineBottom + CANVAS_PAD_Y;
+    const usedChannels = [];
+    for (const cross of topEdges) {
+      if (!cross.routed) {
+        spineEdges.push(cross.edge);
+        continue;
+      }
+      const routed = routeCrossLaneEdge(cross, placedLanes, usedChannels);
+      const built = { ...cross.edge, points: routed.points };
+      if (cross.edge.label && !cross.edge.labelAt) built.labelAt = routed.labelAt;
+      spineEdges.push(built);
+    }
   } else {
     const spineSpec = spec.nodes || spec.graph?.nodes || [];
     if (!spineSpec.length) throw new Error('layoutJourney requires at least one main-spine node');

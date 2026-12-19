@@ -199,7 +199,13 @@ export async function validateJourney(data, options = {}) {
     const width = n.width ?? 160;
     requireCond(isFiniteNumber(width) && width > 0, `${n.id}: invalid width`);
     requireCond(n.kind !== 'screen' || Object.hasOwn(screens, n.screen), `${n.id}: unknown screenshot`);
+    requireCond(PLATFORMS.has(n.platform ?? 'desktop-web'), `${n.id}: platform must be desktop-web or mobile`);
   }
+  const laneNodes = graph.nodes.filter(n => n.lane !== undefined);
+  requireCond(
+    laneNodes.every(n => Number.isInteger(n.lane) && n.lane >= 0) && [0, graph.nodes.length].includes(laneNodes.length),
+    'lane must be a nonnegative integer on every main node or on none',
+  );
 
   const edgeGroups = [[graph.edges, mainIds]];
   for (const b of branches) {
