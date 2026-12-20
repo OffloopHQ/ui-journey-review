@@ -221,11 +221,10 @@ function mountJourney(root, data, options = {}) {
     group.addEventListener('focusin', escalate, {passive:true});
     return group;
   }
-  function applyTheme(next, {persist = persistTheme} = {}) {
+  function applyTheme(next) {
     const prev = theme;
     theme = next;
     themeHost.dataset.theme = theme;
-    if (persist) { try { localStorage.setItem('journey-theme', theme); } catch {} }
     for (const {button, value} of themeButtons) button.setAttribute('aria-pressed', String(theme === value));
     for (const binding of imageBindings) switchBindingToTheme(binding, theme);
     if (detail.node) {
@@ -262,11 +261,13 @@ function mountJourney(root, data, options = {}) {
   function setTheme(next, {animate = false, originEvent = null, persist = persistTheme} = {}) {
     if (next !== 'light' && next !== 'dark') return;
     if (next === theme) return;
+    // Remember the choice when it is made: a host theme arriving mid-transition may replace the animated switch.
+    if (persist) { try { localStorage.setItem('journey-theme', next); } catch {} }
     const seq = ++themeSwitchSeq;
     skipActiveThemeTransition();
     // Non-animated or reduced-motion switches stay synchronous (important for programmatic callers & accessibility).
     if (!animate || reducedMotion.matches) {
-      applyTheme(next, {persist});
+      applyTheme(next);
       return;
     }
     animateThemeIcon(next);
@@ -274,7 +275,7 @@ function mountJourney(root, data, options = {}) {
     const useScopedVt = !standalone && typeof root.startViewTransition === 'function';
     const useDocVt = standalone && typeof document.startViewTransition === 'function';
     if (!useScopedVt && !useDocVt) {
-      applyTheme(next, {persist});
+      applyTheme(next);
       return;
     }
     const vtTarget = useScopedVt ? root : document.documentElement;
@@ -316,7 +317,7 @@ function mountJourney(root, data, options = {}) {
       await decodeBarrier();
       if (seq !== themeSwitchSeq) return;
       themeHost.dataset.themeSwitching = '1';
-      applyTheme(next, {persist});
+      applyTheme(next);
     };
 
     if (useScopedVt) root.style.viewTransitionName = 'ujr-theme';
@@ -333,7 +334,7 @@ function mountJourney(root, data, options = {}) {
       }
     } catch {
       cleanupVt();
-      applyTheme(next, {persist});
+      applyTheme(next);
       return;
     }
     activeThemeTransition = transition;
