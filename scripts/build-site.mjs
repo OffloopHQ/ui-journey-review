@@ -8,7 +8,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildJourney, minifyJs } from '../src/builder.js';
@@ -17,6 +17,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SITE_DIR = path.join(ROOT, 'site');
 const SKILL_DIR = path.join(ROOT, 'skills', 'ui-journey-review');
 
+export const BUILD_CONTEXT_FILE = 'site/build-context.json';
 const DEFAULT_SITE_URL = 'https://ui-journey.bymona.dev';
 const SITE_TITLE = 'UI Journey Review — Interactive User Flow Canvas for Coding Agents';
 const SITE_DESCRIPTION =
@@ -47,6 +48,23 @@ function parseSkillFrontmatter(markdown) {
     if (m) meta[m[1]] = m[2].trim().replace(/^["']|["']$/g, '');
   }
   return meta;
+}
+
+/** Commit and release history for this build. Vercel builds have no Git data, so the release script uploads it as a file. */
+export async function readBuildContext(pkg) {
+  try {
+    const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: ROOT, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if ((await realpath(top)) === (await realpath(ROOT))) return { commit, releases: getReleaseEntries(pkg) };
+  } catch {
+    // Not a Git checkout
+  }
+  try {
+    return JSON.parse(await readFile(path.join(ROOT, BUILD_CONTEXT_FILE), 'utf-8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return { releases: getReleaseEntries(pkg) };
+  }
 }
 
 function getReleaseEntries(pkg) {
@@ -439,7 +457,7 @@ export async function buildShowcaseSite({
   );
 
   // 6. Emit RSS/Atom feed, JSON Feed 1.1, robots.txt, sitemap.xml, and optional IndexNow key file
-  const releases = getReleaseEntries(pkg);
+  const { commit, releases } = await readBuildContext(pkg);
   const lastmod = (releases[0]?.date || new Date().toISOString()).slice(0, 10);
   await Promise.all([
     writeFile(path.join(outputDir, 'feed.xml'), buildAtomFeed({ siteUrl: normalizedUrl, repoUrl, entries: releases }), 'utf-8'),
@@ -447,6 +465,9 @@ export async function buildShowcaseSite({
     writeFile(path.join(outputDir, 'robots.txt'), buildRobotsTxt(normalizedUrl), 'utf-8'),
     writeFile(path.join(outputDir, 'sitemap.xml'), buildSitemapXml({ siteUrl: normalizedUrl, lastmod }), 'utf-8'),
   ]);
+
+  // The release script reads this back from the live site to prove which build it serves.
+  await writeFile(path.join(outputDir, 'version.json'), JSON.stringify({ version: pkg.version, commit }) + '\n', 'utf-8');
 
   const indexNowKey = (env.SITE_INDEXNOW_KEY || '').trim();
   if (indexNowKey && /^[A-Za-z0-9-]{8,128}$/.test(indexNowKey)) {

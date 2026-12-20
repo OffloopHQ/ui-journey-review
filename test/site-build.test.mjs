@@ -47,6 +47,9 @@ describe('Showcase site SEO, GEO, feeds, and Agent Discovery build', () => {
       assert.match(html, /"vercelAnalytics":false/);
       assert.match(html, /"subscribeUrl":"https:\/\/buttondown\.com\/ui-journey-review"/);
 
+      const pkg = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf-8'));
+      assert.equal(JSON.parse(await readFile(path.join(tmp, 'version.json'), 'utf-8')).version, pkg.version);
+
       // 2. Valid JSON-LD @graph
       const ldMatch = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
       assert.ok(ldMatch, 'JSON-LD script tag missing');
