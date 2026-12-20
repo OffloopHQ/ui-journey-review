@@ -65,6 +65,25 @@ class JourneyBuildTests(unittest.TestCase):
             self.assertNotIn('@import', (output / 'journey.css').read_text())
             self.assertEqual(len(list((output / 'assets').iterdir())), 4)
 
+    def test_export_begins_with_the_html_doctype(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            build(EXAMPLE, output)
+            html = (output / 'index.html').read_text()
+            self.assertTrue(html.startswith('<!DOCTYPE html>'), html[:60])
+
+    def test_theme_init_script_is_raw_javascript(self):
+        # Script text is not entity-decoded in HTML, so an escaped quote would break the script.
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            build(EXAMPLE, output)
+            html = (output / 'index.html').read_text()
+            script = re.search(r'<script data-theme-init="">(.*?)</script>', html, re.S).group(1)
+            self.assertNotRegex(script, r'&(?:quot|amp|lt|gt|#\d+);')
+            preloads = json.loads(re.search(r'for\(var h of (\[.*?\])\)', script).group(1))
+            self.assertTrue(preloads)
+            self.assertTrue(all(src.startswith('assets/') for src in preloads), preloads)
+
     def test_runtime_makes_no_remote_requests(self):
         runtime = SCRIPTS_DIR
         source = (runtime / 'journey.js').read_text() + (runtime / 'journey.css').read_text()

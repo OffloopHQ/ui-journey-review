@@ -12,7 +12,6 @@ import signal
 import struct
 import tempfile
 import xml.etree.ElementTree as ET
-from xml.dom import minidom
 import zlib
 
 RUNTIME = Path(__file__).resolve().parent
@@ -417,12 +416,10 @@ def build(source, output):
     ET.SubElement(body, 'noscript').text = 'Enable JavaScript to view this journey'
     for href in (data_href, js_href):
         ET.SubElement(body, 'script', {'src': href, 'defer': ''})
-    document = minidom.parseString(ET.tostring(root, encoding='utf-8'))
-    # HTML script elements need explicit closing tags even when empty.
-    for element in document.getElementsByTagName('script'):
-        element.appendChild(document.createTextNode(''))
-    html_output = '<!DOCTYPE html>' + document.documentElement.toxml()
-    (output / 'index.html').write_bytes(html_output.encode('utf-8'))
+    # The HTML serializer closes empty script elements and writes script text as is; an XML serializer would add
+    # an XML declaration and, before Python 3.13, escape the inline script's quotes.
+    html = '<!DOCTYPE html>' + ET.tostring(root, encoding='unicode', method='html')
+    (output / 'index.html').write_text(html, encoding='utf-8')
     manifest = {'journey': data['id'], 'inputSHA256': hashlib.sha256(source.read_bytes()).hexdigest(),
                 'frameworkSHA256': {name: hashlib.sha256((RUNTIME / name).read_bytes()).hexdigest() for name in ('build.py', 'journey.js', 'journey.css', FONT_FILE)},
                 'screenshots': len(files)}
