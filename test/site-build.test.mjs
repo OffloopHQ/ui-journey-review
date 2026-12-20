@@ -131,9 +131,19 @@ describe('Showcase site SEO, GEO, feeds, and Agent Discovery build', () => {
     const vercel = JSON.parse(await readFile(path.join(ROOT, 'vercel.json'), 'utf-8'));
     assert.equal(vercel.buildCommand, 'npm run build:site');
     assert.equal(vercel.outputDirectory, 'dist/site');
-    const mdRewrite = vercel.rewrites.find(r => r.source === '/' && r.destination === '/llms.txt');
-    assert.ok(mdRewrite, 'Missing Accept: text/markdown rewrite to /llms.txt');
-    assert.equal(mdRewrite.has[0].key, 'accept');
+    // Vercel applies `rewrites` only when no static file matches, so one on "/" loses to index.html. `routes` run first.
+    assert.equal(vercel.rewrites, undefined);
+    const mdRoute = vercel.routes.find(r => r.src === '/' && r.dest === '/llms.txt');
+    assert.ok(mdRoute, 'Missing Accept: text/markdown route to /llms.txt');
+    const [accept] = mdRoute.has;
+    assert.deepEqual([accept.type, accept.key], ['header', 'accept']);
+    const wantsMarkdown = value => new RegExp(`^${accept.value}$`).test(value);
+    assert.ok(wantsMarkdown('text/markdown'));
+    assert.ok(wantsMarkdown('text/markdown, text/html;q=0.8'));
+    assert.ok(!wantsMarkdown('text/html,application/xhtml+xml,*/*;q=0.8'));
+    // A matched route skips the `headers` section, so it carries its own.
+    assert.equal(mdRoute.headers['Content-Type'], 'text/markdown; charset=utf-8');
+    assert.equal(mdRoute.headers.Vary, 'Accept');
     const rootHeaders = vercel.headers.find(h => h.source === '/');
     assert.ok(rootHeaders.headers.some(h => h.key === 'Vary' && h.value === 'Accept'));
     assert.ok(rootHeaders.headers.some(h => h.key === 'Link' && h.value.includes('/.well-known/agent-skills/index.json')));
