@@ -1587,12 +1587,13 @@ describe('journey viewer interactions', {skip}, () => {
       await page.waitFor(layer('dark'), 'dark screenshots after the reader picked Dark');
       await host('light');
       assert.equal(await page.evaluate(stored), 'dark', 'a host theme leaves the reader\'s choice alone');
-      await page.evaluate(`document.documentElement.removeAttribute('data-theme')`);
-      await page.waitFor(`document.documentElement.dataset.theme === 'light'`, 'the system scheme after the host cleared it');
-      assert.equal(await page.evaluate(stored), 'dark', 'the system scheme is not remembered either');
+      await page.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme', value:'dark'}]});
+      await page.evaluate(`localStorage.removeItem('journey-theme'); document.documentElement.removeAttribute('data-theme');`);
+      await page.waitFor(layer('dark'), 'the system scheme after the host cleared it');
+      assert.equal(await page.evaluate(stored), null, 'the system scheme is not remembered either');
       // The host sets the theme the reader just picked, before the animated switch has painted it.
-      await page.evaluate(`localStorage.removeItem('journey-theme');
-        document.querySelector('.journey-header .theme-option[aria-label="Dark"]').click();
+      await host('light');
+      await page.evaluate(`document.querySelector('.journey-header .theme-option[aria-label="Dark"]').click();
         document.documentElement.dataset.theme = 'dark';`);
       await page.waitFor(layer('dark'), 'dark screenshots after the reader and the host both chose dark');
       assert.equal(await page.evaluate(stored), 'dark', 'a pick survives a host theme that arrives mid-transition');
