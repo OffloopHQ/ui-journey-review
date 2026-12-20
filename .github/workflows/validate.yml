@@ -20,7 +20,7 @@ jobs:
         run: |
           node src/cli.js build skills/ui-journey-review/assets/examples/flow-outline/journey.json --output dist/outline
           node src/cli.js build skills/ui-journey-review/assets/examples/viewer-walkthrough/journey.json --output dist/walkthrough
-          node src/cli.js build site/journey.json --output dist/site
+          npm run build:site
       - name: Exercise standalone and embedded Web Component viewers in headless Chrome
         run: npm run test:browser
       - name: Verify npm package tarball contents

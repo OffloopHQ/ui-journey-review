@@ -57,7 +57,7 @@ python3 "$SKILL_DIR/scripts/build.py" /path/to/review/journey.json --serve --por
 
 (`python3 -m http.server 43192 --bind 127.0.0.1 --directory /path/to/review/site` also works directly on any exported folder, and `layout.py --inspect assets/*.png` prints dimensions and SHA-256 checksums for custom scripts.)
 
-In JS/TS repositories that already install the optional `ui-journey-review` npm package (for Playwright/CI scripts or the `<ui-journey-review>` Web Component), you may equivalently use `npx ui-journey-review validate|build|preview` or `defineJourney`, `layoutJourney`, and `buildJourney` from `ui-journey-review`.
+In JS/TS repositories that already install the optional `ui-journey-review` npm package (for Playwright/CI scripts or the `<ui-journey-review>` Web Component), you may equivalently use `npx ui-journey-review layout|validate|build|preview` or `defineJourney`, `layoutJourney`, and `buildJourney` from `ui-journey-review`.
 
 Use an available local port and preserve existing servers. Export into a dedicated directory outside `scripts/`: the builder overwrites its generated entry, runtime, manifest, and referenced assets. It does not remove stale files. Use a fresh export for public sharing and inspect everything in it.
 

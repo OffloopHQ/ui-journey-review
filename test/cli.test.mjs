@@ -55,6 +55,59 @@ describe('CLI & package subpath exports', () => {
       assert.match(skillInstall.stdout, /\.cursor\/skills\/ui-journey-review/);
       assert.ok((await stat(path.join(skillWorkspace, '.agents/skills/ui-journey-review/SKILL.md'))).isFile());
       assert.ok((await stat(path.join(skillWorkspace, '.claude/skills/ui-journey-review/references/journey-format.md'))).isFile());
+      // Installed skill is self-contained with runnable Python CLI + runtime
+      const installedBuildPy = path.join(skillWorkspace, '.agents/skills/ui-journey-review/scripts/build.py');
+      const installedLayoutPy = path.join(skillWorkspace, '.agents/skills/ui-journey-review/scripts/layout.py');
+      assert.ok((await stat(installedBuildPy)).isFile());
+      assert.ok((await stat(installedLayoutPy)).isFile());
+      assert.ok((await stat(path.join(skillWorkspace, '.agents/skills/ui-journey-review/scripts/journey.js'))).isFile());
+      assert.ok((await stat(path.join(skillWorkspace, '.agents/skills/ui-journey-review/scripts/journey.css'))).isFile());
+      assert.ok((await stat(path.join(skillWorkspace, '.agents/skills/ui-journey-review/scripts/mona-sans.woff2'))).isFile());
+      const pyVal = await execFileAsync('python3', [installedBuildPy, WALKTHROUGH, '--validate']);
+      assert.match(pyVal.stdout, /Valid viewer-walkthrough: 4 verified captures/);
+
+      // Node CLI layout --inspect & layout <spec>
+      const inspectOut = await execFileAsync(process.execPath, [
+        CLI, 'layout', '--inspect', path.join(path.dirname(WALKTHROUGH), 'assets/outline-light.png'),
+      ]);
+      const inspectJson = JSON.parse(inspectOut.stdout);
+      assert.equal(inspectJson.format, 'png');
+      assert.equal(inspectJson.sha256.length, 64);
+
+      const layoutSpec = {
+        id: 'cli-layout-demo',
+        title: 'CLI Layout Demo',
+        defaultProvenance: {
+          sourceRevision: 'rev1',
+          device: 'Desktop',
+          runtime: 'Node',
+          locale: 'en',
+          captureDate: '2026-12-15T00:00:00Z',
+          fixture: true,
+        },
+        screens: {
+          overview: {
+            title: 'Overview',
+            variants: {
+              light: { src: 'assets/outline-light.png' },
+              dark: { src: 'assets/outline-dark.png' },
+            },
+          },
+        },
+        nodes: [{ id: 'overview', kind: 'screen', screen: 'overview', title: 'Overview' }],
+      };
+      const specPath = path.join(tmp, 'spec.json');
+      const { writeFile, cp } = await import('node:fs/promises');
+      await cp(path.join(path.dirname(WALKTHROUGH), 'assets'), path.join(tmp, 'assets'), { recursive: true });
+      await writeFile(specPath, JSON.stringify(layoutSpec), 'utf-8');
+      const laidOutJson = path.join(tmp, 'laid-out.json');
+      const laidOutSite = path.join(tmp, 'laid-out-site');
+      const layoutRun = await execFileAsync(process.execPath, [
+        CLI, 'layout', specPath, '--output', laidOutJson, '--build', laidOutSite,
+      ]);
+      assert.match(layoutRun.stdout, /Wrote/);
+      assert.match(layoutRun.stdout, /Built cli-layout-demo: 2 verified captures/);
+      assert.ok((await stat(path.join(laidOutSite, 'index.html'))).isFile());
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }

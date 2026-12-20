@@ -7,9 +7,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { buildJourney, validateJourney } from './builder.js';
+import { inspectImage } from './image.js';
+import { layoutJourney } from './layout.js';
 
 const PKG_PATH = fileURLToPath(new URL('../package.json', import.meta.url));
 const SKILL_SRC_DIR = fileURLToPath(new URL('../skills/ui-journey-review', import.meta.url));
+const VIEWER_SRC_DIR = fileURLToPath(new URL('./viewer', import.meta.url));
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -26,6 +29,8 @@ const MIME = {
 const HELP = `ui-journey-review — Review UI flows as an interactive pan-and-zoom canvas.
 
 Usage:
+  ui-journey-review layout <spec.json> [-o <journey.json>] [--build <dir>] [--base-dir <dir>]
+  ui-journey-review layout --inspect <image> [...]
   ui-journey-review build <journey.json> --output <dir>
   ui-journey-review validate <journey.json>
   ui-journey-review preview <journey.json> [--port 43192] [--host 127.0.0.1]
@@ -33,18 +38,94 @@ Usage:
   ui-journey-review install-skill [--target agents|claude|cursor|all] [--global]
 
 Options:
-  -o, --output <dir>   Output directory for static export (required for build)
-  -p, --port <number>  Port for preview server (default: 43192)
-  -H, --host <host>    Bind address for preview server (default: 127.0.0.1)
-  -t, --target <name>  Skill target for install-skill: agents, claude, cursor, all (default: agents)
-  -g, --global         Install skill into home directory (for standalone cross-repo skill use, prefer \`npx skills add BIAsia/ui-journey-review\`)
-  -v, --version        Print version number
-  -h, --help           Show this help message
+  -o, --output <dir|file>  Output directory (for build) or journey JSON file (for layout)
+  --build <dir>            Also validate and export static site into <dir> (for layout)
+  --base-dir <dir>         Base directory for resolving relative asset paths (for layout)
+  --spine-gap <number>     Horizontal gap between main-spine nodes (for layout)
+  --lane-gap <number>      Vertical gap between lanes in multi-lane specs (for layout)
+  --max-branch-cols <n>    Maximum columns inside auto-laid-out branches (for layout)
+  --inspect                Inspect PNG/JPEG/WebP dimensions and SHA-256 checksums (for layout)
+  -p, --port <number>      Port for preview server (default: 43192)
+  -H, --host <host>        Bind address for preview server (default: 127.0.0.1)
+  -t, --target <name>      Skill target for install-skill: agents, claude, cursor, all (default: agents)
+  -g, --global             Install self-contained skill into home directory
+  -v, --version            Print version number
+  -h, --help               Show this help message
 `;
 
 async function getVersion() {
   const pkg = JSON.parse(await readFile(PKG_PATH, 'utf-8'));
   return pkg.version;
+}
+
+async function runLayout(filesArg, options) {
+  if (options.inspect) {
+    if (!filesArg.length) throw new Error('Missing image path(s). Usage: ui-journey-review layout --inspect <image> [...]');
+    const results = [];
+    for (const filePath of filesArg) {
+      const info = await inspectImage(filePath);
+      results.push({ ...info, path: filePath });
+    }
+    console.log(JSON.stringify(results.length === 1 ? results[0] : results, null, 2));
+    return;
+  }
+
+  const fileArg = filesArg[0];
+  if (!fileArg) throw new Error('Missing spec JSON path. Usage: ui-journey-review layout <spec.json> [-o <journey.json>] [--build <dir>]');
+  if (options.build && !options.output) {
+    throw new Error('--build requires --output so journey.json is written alongside assets/');
+  }
+
+  const specPath = path.resolve(fileArg);
+  const baseDir = options.baseDir ? path.resolve(options.baseDir) : path.dirname(specPath);
+  const spec = JSON.parse(await readFile(specPath, 'utf-8'));
+
+  const layoutOpts = { baseDir };
+  if (options.spineGap !== undefined) {
+    const gap = Number(options.spineGap);
+    if (!Number.isInteger(gap) || gap < 0) throw new Error(`Invalid --spine-gap: ${options.spineGap}`);
+    layoutOpts.spineGap = gap;
+  }
+  if (options.laneGap !== undefined) {
+    const gap = Number(options.laneGap);
+    if (!Number.isInteger(gap) || gap < 0) throw new Error(`Invalid --lane-gap: ${options.laneGap}`);
+    layoutOpts.laneGap = gap;
+  }
+  if (options.maxBranchCols !== undefined) {
+    const cols = Number(options.maxBranchCols);
+    if (!Number.isInteger(cols) || cols <= 0) throw new Error(`Invalid --max-branch-cols: ${options.maxBranchCols}`);
+    layoutOpts.maxBranchCols = cols;
+  }
+
+  const journey = await layoutJourney(spec, layoutOpts);
+  const rendered = JSON.stringify(journey, null, 2) + '\n';
+
+  if (options.output) {
+    const outPath = path.resolve(options.output);
+    const outDir = path.dirname(outPath);
+    if (options.build && Object.keys(journey.screens || {}).length > 0 && outDir !== baseDir) {
+      const hasAssets = await stat(path.join(outDir, 'assets')).then(s => s.isDirectory()).catch(() => false);
+      if (!hasAssets) {
+        throw new Error(
+          `--output directory (${outDir}) does not contain assets/; write journey.json alongside assets/ (e.g. ${path.join(baseDir, 'journey.json')}) or copy assets/ there first.`,
+        );
+      }
+    }
+    await mkdir(outDir, { recursive: true });
+    await writeFile(outPath, rendered, 'utf-8');
+    const branchCount = (journey.branches || []).length;
+    console.log(
+      `Wrote ${outPath}: ${Object.keys(journey.screens || {}).length} screens, ` +
+      `${journey.graph.nodes.length} main nodes, ${branchCount} branches ` +
+      `(${journey.graph.width}x${journey.graph.height})`,
+    );
+    if (options.build) {
+      const result = await buildJourney({ input: outPath, output: options.build });
+      console.log(`Built ${result.id}: ${result.screenshots} verified captures → ${result.indexPath}`);
+    }
+  } else {
+    process.stdout.write(rendered);
+  }
 }
 
 async function runValidate(fileArg) {
@@ -161,21 +242,41 @@ async function runInstallSkill({ target, global: isGlobal, cwd = process.cwd() }
       throw new Error(`Unknown skill target "${name}". Use agents, claude, cursor, or all.`);
     }
   }
+  const viewerCss = await readFile(path.join(VIEWER_SRC_DIR, 'viewer.css'), 'utf-8');
+  const runtimeJs = await readFile(path.join(VIEWER_SRC_DIR, 'runtime.js'), 'utf-8');
+  const standaloneCss = viewerCss.replace(/\/\* @standalone-(?:start|end) \*\/\r?\n?/g, '');
+  const standaloneJs =
+    '// Generated from src/viewer/runtime.js — do not edit directly.\n' +
+    '(() => {\n' +
+    runtimeJs.replace('export function mountJourney(', 'function mountJourney(') +
+    "\n  mountJourney(document.getElementById('journey'), window.JOURNEY, { standalone: true });\n" +
+    '})();\n';
+
   const base = isGlobal ? os.homedir() : path.resolve(cwd);
   const installed = [];
   for (const name of selected) {
     const dest = path.join(base, TARGET_DIRS[name]);
-    await mkdir(dest, { recursive: true });
+    const scriptsDest = path.join(dest, 'scripts');
+    await mkdir(scriptsDest, { recursive: true });
     await cp(path.join(SKILL_SRC_DIR, 'SKILL.md'), path.join(dest, 'SKILL.md'));
     await cp(path.join(SKILL_SRC_DIR, 'references'), path.join(dest, 'references'), { recursive: true });
     const agentsDir = path.join(SKILL_SRC_DIR, 'agents');
     if (await stat(agentsDir).then(s => s.isDirectory()).catch(() => false)) {
       await cp(agentsDir, path.join(dest, 'agents'), { recursive: true });
     }
+    for (const pyScript of ['build.py', 'layout.py']) {
+      const srcPy = path.join(SKILL_SRC_DIR, 'scripts', pyScript);
+      if (await stat(srcPy).then(s => s.isFile()).catch(() => false)) {
+        await cp(srcPy, path.join(scriptsDest, pyScript));
+      }
+    }
+    await writeFile(path.join(scriptsDest, 'journey.css'), standaloneCss, 'utf-8');
+    await writeFile(path.join(scriptsDest, 'journey.js'), standaloneJs, 'utf-8');
+    await cp(path.join(VIEWER_SRC_DIR, 'mona-sans.woff2'), path.join(scriptsDest, 'mona-sans.woff2'));
     installed.push(dest);
   }
   for (const dir of installed) {
-    console.log(`Installed ui-journey-review skill → ${dir}`);
+    console.log(`Installed self-contained ui-journey-review skill → ${dir}`);
   }
 }
 
@@ -185,6 +286,12 @@ export async function runCli(argv = process.argv.slice(2)) {
     allowPositionals: true,
     options: {
       output: { type: 'string', short: 'o' },
+      build: { type: 'string' },
+      'base-dir': { type: 'string' },
+      'spine-gap': { type: 'string' },
+      'lane-gap': { type: 'string' },
+      'max-branch-cols': { type: 'string' },
+      inspect: { type: 'boolean', default: false },
       port: { type: 'string', short: 'p', default: '43192' },
       host: { type: 'string', short: 'H', default: '127.0.0.1' },
       target: { type: 'string', short: 't', default: 'agents' },
@@ -205,7 +312,17 @@ export async function runCli(argv = process.argv.slice(2)) {
     return;
   }
 
-  if (command === 'validate') {
+  if (command === 'layout') {
+    await runLayout(rest, {
+      output: values.output,
+      build: values.build,
+      baseDir: values['base-dir'],
+      spineGap: values['spine-gap'],
+      laneGap: values['lane-gap'],
+      maxBranchCols: values['max-branch-cols'],
+      inspect: values.inspect,
+    });
+  } else if (command === 'validate') {
     await runValidate(rest[0]);
   } else if (command === 'build') {
     await runBuild(rest[0], values.output);

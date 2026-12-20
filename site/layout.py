@@ -191,7 +191,7 @@ DX_IOS = 350
 # Opening framing anchor — concise agent-facing usage guide
 node(id='start', kind='text', x=28, y=MID - 68, width=264,
      title='For Coding Agents',
-     state='1. npx skills add BIAsia/ui-journey-review\n2. Capture real Light/Dark states → assets/\n3. Run layout.py + build.py (zero deps)\n4. Inspect in browser & deliver REVIEW.md')
+     state='1. npx skills add OffloopHQ/ui-journey-review\n2. Capture real Light/Dark states → assets/\n3. Run layout.py + build.py (zero deps)\n4. Inspect in browser & deliver REVIEW.md')
 
 # =============================================================================
 # Native iOS · New User Journey: Landing to Chat (23 screens, 46 captures)
@@ -317,8 +317,8 @@ data = {
     'id': 'ui-journey-review',
     'title': 'UI Journey Review',
     'subtitle': 'Review UI user flows on an interactive pan-and-zoom canvas.',
-    'install': 'npx skills add BIAsia/ui-journey-review',
-    'repo': 'https://github.com/BIAsia/ui-journey-review',
+    'install': 'npx skills add OffloopHQ/ui-journey-review',
+    'repo': 'https://github.com/OffloopHQ/ui-journey-review',
     'platform': 'mobile',
     'screens': screens,
     'graph': {'width': max_x + 80, 'height': max_y + 60, 'nodes': nodes, 'edges': edges},

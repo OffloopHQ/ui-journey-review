@@ -39,6 +39,11 @@ def text(value):
 
 def validate(data, base):
     """The single build-time contract; runtime guards only protect opening broken exports."""
+    if not isinstance(data, dict):
+        raise ValueError('Journey JSON must be an object')
+    looks_like_spec = ('nodes' in data or 'lanes' in data or 'defaultProvenance' in data) and ('graph' not in data or data.get('schemaVersion') != 2)
+    if looks_like_spec:
+        raise ValueError('Input looks like a concise layout spec; run layout.py first to produce a v2 journey.json')
     require(data.get('schemaVersion') == 2, 'schemaVersion must be 2')
     for key in ('id', 'title'):
         require(isinstance(data.get(key), str) and data[key].strip(), f'{key} is required')
@@ -49,7 +54,8 @@ def validate(data, base):
         require(isinstance(data['repo'], str) and re.fullmatch(r'https://[^\s]+', data['repo']) is not None, 'repo must be an https:// URL')
     platforms = ('desktop-web', 'mobile')
     require(data.get('platform', 'desktop-web') in platforms, 'platform must be desktop-web or mobile')
-    graph = data['graph']
+    graph = data.get('graph')
+    require(isinstance(graph, dict), 'graph is required')
     require(all(number(graph.get(k)) and graph[k] > 0 for k in ('width', 'height')), 'Invalid canvas size')
     require(isinstance(graph['nodes'], list) and graph['nodes'], 'A journey needs nodes')
     branches = data.get('branches', [])
@@ -67,6 +73,9 @@ def validate(data, base):
         require(all(number(n[k]) and n[k] >= 0 for k in ('x', 'y')), f"{n['id']}: invalid position")
         require(number(n.get('width', 160)) and n.get('width', 160) > 0, f"{n['id']}: invalid width")
         require(n['kind'] != 'screen' or n.get('screen') in data['screens'], f"{n['id']}: unknown screenshot")
+        require(n.get('platform', 'desktop-web') in platforms, f"{n['id']}: platform must be desktop-web or mobile")
+    lanes = [n['lane'] for n in graph['nodes'] if 'lane' in n]
+    require(all(type(lane) is int and lane >= 0 for lane in lanes) and len(lanes) in (0, len(graph['nodes'])), 'lane must be a nonnegative integer on every main node or on none')
     groups = [(graph['edges'], main_ids)]
     for b in branches:
         require(b['from'] in screen_ids and b['nodes'], f"{b['id']}: branch must start on a main screen")

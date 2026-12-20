@@ -3,15 +3,19 @@ import copy
 import json
 import re
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from html.parser import HTMLParser
 
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = ROOT / 'skills/ui-journey-review/scripts'
+sys.path.insert(0, str(SCRIPTS_DIR))
 from build import FONT_FILE, build, validate
 
-EXAMPLE = Path(__file__).parent.parent / 'assets/examples/viewer-walkthrough/journey.json'
+EXAMPLE = ROOT / 'skills/ui-journey-review/assets/examples/viewer-walkthrough/journey.json'
 # The project's intro site is built with this viewer; it is absent from an installed skill.
-SITE = Path(__file__).resolve().parents[3] / 'site/journey.json'
+SITE = ROOT / 'site/journey.json'
 
 
 class ExportParser(HTMLParser):
@@ -81,7 +85,7 @@ class JourneyBuildTests(unittest.TestCase):
             self.assertTrue(all(src.startswith('assets/') for src in preloads), preloads)
 
     def test_runtime_makes_no_remote_requests(self):
-        runtime = Path(__file__).parent
+        runtime = SCRIPTS_DIR
         source = (runtime / 'journey.js').read_text() + (runtime / 'journey.css').read_text()
         urls = re.findall(r"""https?://[^\s'"`)]+""", source)
         self.assertEqual(urls, ['http://www.w3.org/2000/svg'])
@@ -128,7 +132,7 @@ class JourneyBuildTests(unittest.TestCase):
             validate(self.data, EXAMPLE.parent)
 
     def test_optional_header_install_and_repo_are_validated(self):
-        validate({**self.data, 'install': 'npx skills add BIAsia/ui-journey-review', 'repo': 'https://github.com/BIAsia/ui-journey-review'}, EXAMPLE.parent)
+        validate({**self.data, 'install': 'npx skills add OffloopHQ/ui-journey-review', 'repo': 'https://github.com/OffloopHQ/ui-journey-review'}, EXAMPLE.parent)
         with self.assertRaisesRegex(ValueError, 'install'):
             validate({**self.data, 'install': '   '}, EXAMPLE.parent)
         with self.assertRaisesRegex(ValueError, 'repo'):
@@ -178,10 +182,22 @@ class JourneyBuildTests(unittest.TestCase):
             output = Path(directory) / 'output'
             build(path, output)
             html = (output / 'index.html').read_text()
+            self.assertTrue(html.startswith('<!DOCTYPE html>'), 'export must start with clean HTML5 doctype (no XML prolog)')
             document = ExportParser(html)
             self.assertEqual(document.title, data['title'])
             self.assertEqual(len([tag for tag, attrs in document.elements if tag == 'script']), 3)
             self.assertNotIn('<script>alert(1)</script>', html)
+
+    def test_validate_gives_helpful_error_for_layout_spec(self):
+        spec = {
+            'id': 'spec-only',
+            'title': 'Concise spec',
+            'defaultProvenance': {'sourceRevision': 'abc'},
+            'screens': {},
+            'nodes': [{'id': 'start', 'kind': 'text', 'title': 'Start'}],
+        }
+        with self.assertRaisesRegex(ValueError, r'layout\.py'):
+            validate(spec, EXAMPLE.parent)
 
 
 if __name__ == '__main__':
