@@ -1,6 +1,6 @@
 {
   "name": "ui-journey-review",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Interactive pan-and-zoom canvas for reviewing UI user flows — zero-dependency CLI, Node/TS API, and Shadow DOM Web Component.",
   "type": "module",
   "license": "MIT",
