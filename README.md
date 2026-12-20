@@ -181,6 +181,18 @@ npm test              # Runs Python, Node, and Headless Chrome test suites
 npm run pack:check    # Inspect published npm tarball contents
 ```
 
+### Releasing
+
+npm, the GitHub Release, and the [showcase site](https://ui-journey.bymona.dev) are always released together, from one tag:
+
+```sh
+npm run release:status                                       # What each channel serves and what is unreleased
+npm run release -- minor --notes "One-line summary" --dry-run # Check everything; change nothing
+npm run release -- minor --notes "One-line summary"           # patch, minor, major, or an exact version
+```
+
+Run it from the latest `origin/main` once its checks pass, with `gh` and `vercel` signed in. It bumps the version, tags it, waits for the `release.yml` workflow to publish to npm, creates the GitHub Release, deploys the site from the tag, and then confirms what every channel serves. If a step fails, run it again with the same exact version to finish the rest. Do not push a `v*` tag or deploy the site by hand. `npx skills add` installs from `main`, so skill changes reach users as soon as they merge.
+
 ## License
 
 [MIT](LICENSE). Bundled Mona Sans font is licensed under SIL OFL-1.1.

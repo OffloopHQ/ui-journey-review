@@ -35,4 +35,4 @@ Core user-generated exports built via `skills/ui-journey-review/scripts/build.py
 | `SITE_SUBSCRIBE_URL` | Optional HTTPS release-alert signup URL (e.g. Buttondown/Loops) surfaced in the `⌘K` Command Palette. |
 | `SITE_INDEXNOW_KEY` | Optional IndexNow key; generates `/<key>.txt` at build time and enables `npm run ping:indexnow`. |
 
-`dist/` is not committed; Vercel builds fresh via `vercel.json` (`npm run build:site` → `dist/site`).
+`dist/` is not committed. The site is deployed only by `npm run release` (see [Releasing](../README.md#releasing)), which uploads a clean copy of the release tag for Vercel to build with the variables above. `/version.json` names the version and commit that are live.
