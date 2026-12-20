@@ -96,13 +96,14 @@ export function mountJourney(root, data, options = {}) {
   }
   themeHost.dataset.theme = theme;
   // A page that frames the viewer may set data-theme on the theme host as well. Follow it, so the screenshots and the
-  // page colours never disagree; when that page clears the attribute, follow the system colour scheme.
+  // page colours never disagree; when that page clears the attribute, use the system colour scheme. Neither is the
+  // reader's choice, so the remembered theme stays as it was.
   const hostTheme = new MutationObserver(() => {
     const value = themeHost.dataset.theme;
     if (value === theme) return;
     const next = value === 'dark' || value === 'light' ? value
       : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    if (next !== theme) setTheme(next);
+    if (next !== theme) setTheme(next, {persist:false});
     else themeHost.dataset.theme = theme;
   });
   hostTheme.observe(themeHost, {attributes:true, attributeFilter:['data-theme']});
@@ -218,11 +219,11 @@ export function mountJourney(root, data, options = {}) {
     group.addEventListener('focusin', escalate, {passive:true});
     return group;
   }
-  function applyTheme(next) {
+  function applyTheme(next, {persist = persistTheme} = {}) {
     const prev = theme;
     theme = next;
     themeHost.dataset.theme = theme;
-    if (persistTheme) { try { localStorage.setItem('journey-theme', theme); } catch {} }
+    if (persist) { try { localStorage.setItem('journey-theme', theme); } catch {} }
     for (const {button, value} of themeButtons) button.setAttribute('aria-pressed', String(theme === value));
     for (const binding of imageBindings) switchBindingToTheme(binding, theme);
     if (detail.node) {
@@ -256,14 +257,14 @@ export function mountJourney(root, data, options = {}) {
       }
     }
   }
-  function setTheme(next, {animate = false, originEvent = null} = {}) {
+  function setTheme(next, {animate = false, originEvent = null, persist = persistTheme} = {}) {
     if (next !== 'light' && next !== 'dark') return;
     if (next === theme) return;
     const seq = ++themeSwitchSeq;
     skipActiveThemeTransition();
     // Non-animated or reduced-motion switches stay synchronous (important for programmatic callers & accessibility).
     if (!animate || reducedMotion.matches) {
-      applyTheme(next);
+      applyTheme(next, {persist});
       return;
     }
     animateThemeIcon(next);
@@ -271,7 +272,7 @@ export function mountJourney(root, data, options = {}) {
     const useScopedVt = !standalone && typeof root.startViewTransition === 'function';
     const useDocVt = standalone && typeof document.startViewTransition === 'function';
     if (!useScopedVt && !useDocVt) {
-      applyTheme(next);
+      applyTheme(next, {persist});
       return;
     }
     const vtTarget = useScopedVt ? root : document.documentElement;
@@ -313,7 +314,7 @@ export function mountJourney(root, data, options = {}) {
       await decodeBarrier();
       if (seq !== themeSwitchSeq) return;
       themeHost.dataset.themeSwitching = '1';
-      applyTheme(next);
+      applyTheme(next, {persist});
     };
 
     if (useScopedVt) root.style.viewTransitionName = 'ujr-theme';
@@ -330,7 +331,7 @@ export function mountJourney(root, data, options = {}) {
       }
     } catch {
       cleanupVt();
-      applyTheme(next);
+      applyTheme(next, {persist});
       return;
     }
     activeThemeTransition = transition;

@@ -1566,6 +1566,29 @@ describe('journey viewer interactions', {skip}, () => {
     await page.evaluate(`document.documentElement.removeAttribute('data-theme')`);
     await page.waitFor(`document.documentElement.dataset.theme === 'dark' && ${layer('dark')}`, 'the system scheme after the host cleared it');
     assert.deepEqual(await page.evaluate(state), {pressed:'Dark', layer:'dark', theme:'dark'});
-    await page.evaluate(`localStorage.removeItem('journey-theme')`);
+  }));
+
+  test('remembers only the theme the reader picks, not one the host page sets', () => withPage('/', {reducedMotion:true}, async page => {
+    const stored = `localStorage.getItem('journey-theme')`;
+    const layer = name => `document.querySelector('#node-overview img.is-active')?.dataset.layer === '${name}'`;
+    const pick = name => page.evaluate(`document.querySelector('.journey-header .theme-option[aria-label="${name}"]').click()`);
+    const host = async name => {
+      await page.evaluate(`document.documentElement.dataset.theme = '${name}'`);
+      await page.waitFor(layer(name), `${name} screenshots after the host set ${name}`);
+    };
+    try {
+      await page.evaluate(`localStorage.removeItem('journey-theme')`);
+      await host('dark');
+      assert.equal(await page.evaluate(stored), null, 'a host theme is not remembered');
+      await pick('Light');
+      await page.waitFor(layer('light'), 'light screenshots after the reader picked Light');
+      assert.equal(await page.evaluate(stored), 'light');
+      await pick('Dark');
+      await page.waitFor(layer('dark'), 'dark screenshots after the reader picked Dark');
+      await host('light');
+      assert.equal(await page.evaluate(stored), 'dark', 'a host theme leaves the reader\'s choice alone');
+    } finally {
+      await page.evaluate(`localStorage.removeItem('journey-theme')`);
+    }
   }));
 });
