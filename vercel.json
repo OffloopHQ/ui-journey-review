@@ -3,9 +3,9 @@
   "buildCommand": "npm run build:site",
   "outputDirectory": "dist/site",
   "cleanUrls": false,
-  "rewrites": [
+  "routes": [
     {
-      "source": "/",
+      "src": "/",
       "has": [
         {
           "type": "header",
@@ -13,7 +13,14 @@
           "value": ".*text/markdown.*"
         }
       ],
-      "destination": "/llms.txt"
+      "headers": {
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Vary": "Accept",
+        "Access-Control-Allow-Origin": "*",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin"
+      },
+      "dest": "/llms.txt"
     }
   ],
   "headers": [
