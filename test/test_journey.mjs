@@ -1548,4 +1548,57 @@ describe('journey viewer interactions', {skip}, () => {
     await page.waitFor(`!!document.querySelector('.branch-region[data-branch="l1-branch"]')`, 'branch expanded');
     assert.equal(await page.evaluate(tops), before);
   }));
+
+  test('follows a data-theme set by the host page, and the system scheme when the host clears it', () => withPage('/', async page => {
+    const state = `(() => ({
+      pressed: document.querySelector('.journey-header .theme-option[aria-pressed="true"]')?.getAttribute('aria-label'),
+      layer: document.querySelector('#node-overview img.is-active')?.dataset.layer,
+      theme: document.documentElement.dataset.theme,
+    }))()`;
+    const layer = name => `document.querySelector('#node-overview img.is-active')?.dataset.layer === '${name}'`;
+    await page.evaluate(`document.documentElement.dataset.theme = 'dark'`);
+    await page.waitFor(layer('dark'), 'dark screenshots after the host set dark');
+    assert.deepEqual(await page.evaluate(state), {pressed:'Dark', layer:'dark', theme:'dark'});
+    await page.evaluate(`document.documentElement.dataset.theme = 'light'`);
+    await page.waitFor(layer('light'), 'light screenshots after the host set light');
+    assert.deepEqual(await page.evaluate(state), {pressed:'Light', layer:'light', theme:'light'});
+    await page.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme', value:'dark'}]});
+    await page.evaluate(`document.documentElement.removeAttribute('data-theme')`);
+    await page.waitFor(`document.documentElement.dataset.theme === 'dark' && ${layer('dark')}`, 'the system scheme after the host cleared it');
+    assert.deepEqual(await page.evaluate(state), {pressed:'Dark', layer:'dark', theme:'dark'});
+  }));
+
+  test('remembers only the theme the reader picks, not one the host page sets', () => withPage('/', async page => {
+    const stored = `localStorage.getItem('journey-theme')`;
+    const layer = name => `document.querySelector('#node-overview img.is-active')?.dataset.layer === '${name}'`;
+    const pick = name => page.evaluate(`document.querySelector('.journey-header .theme-option[aria-label="${name}"]').click()`);
+    const host = async name => {
+      await page.evaluate(`document.documentElement.dataset.theme = '${name}'`);
+      await page.waitFor(layer(name), `${name} screenshots after the host set ${name}`);
+    };
+    try {
+      await page.evaluate(`localStorage.removeItem('journey-theme')`);
+      await host('dark');
+      assert.equal(await page.evaluate(stored), null, 'a host theme is not remembered');
+      await pick('Light');
+      await page.waitFor(layer('light'), 'light screenshots after the reader picked Light');
+      assert.equal(await page.evaluate(stored), 'light');
+      await pick('Dark');
+      await page.waitFor(layer('dark'), 'dark screenshots after the reader picked Dark');
+      await host('light');
+      assert.equal(await page.evaluate(stored), 'dark', 'a host theme leaves the reader\'s choice alone');
+      await page.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme', value:'dark'}]});
+      await page.evaluate(`localStorage.removeItem('journey-theme'); document.documentElement.removeAttribute('data-theme');`);
+      await page.waitFor(layer('dark'), 'the system scheme after the host cleared it');
+      assert.equal(await page.evaluate(stored), null, 'the system scheme is not remembered either');
+      // The host sets the theme the reader just picked, before the animated switch has painted it.
+      await host('light');
+      await page.evaluate(`document.querySelector('.journey-header .theme-option[aria-label="Dark"]').click();
+        document.documentElement.dataset.theme = 'dark';`);
+      await page.waitFor(layer('dark'), 'dark screenshots after the reader and the host both chose dark');
+      assert.equal(await page.evaluate(stored), 'dark', 'a pick survives a host theme that arrives mid-transition');
+    } finally {
+      await page.evaluate(`localStorage.removeItem('journey-theme')`);
+    }
+  }));
 });
