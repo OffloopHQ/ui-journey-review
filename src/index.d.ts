@@ -41,6 +41,9 @@ export interface JourneyNode {
   title: string;
   state?: string;
   screen?: string;
+  platform?: JourneyPlatform;
+  /** Lane index (top to bottom) on main-graph nodes: set on every main node or on none. */
+  lane?: number;
   x: number;
   y: number;
   width?: number;
@@ -153,6 +156,7 @@ export interface LayoutNodeInput {
   title: string;
   state?: string;
   screen?: string;
+  platform?: JourneyPlatform;
   width?: number;
   x?: number;
   y?: number;
@@ -180,6 +184,18 @@ export interface LayoutBranchInput {
   edges?: LayoutEdgeInput[];
 }
 
+export interface LayoutLaneInput {
+  id?: string;
+  title?: string;
+  state?: string;
+  headerId?: string;
+  headerWidth?: number;
+  platform?: JourneyPlatform;
+  nodes: LayoutNodeInput[];
+  edges?: LayoutEdgeInput[];
+  branches?: LayoutBranchInput[];
+}
+
 export interface LayoutJourneySpec {
   id: string;
   title: string;
@@ -187,7 +203,9 @@ export interface LayoutJourneySpec {
   platform?: JourneyPlatform;
   install?: string;
   repo?: string;
+  defaultProvenance?: Partial<Omit<CaptureProvenance, 'theme'>>;
   screens: Record<string, LayoutScreenInput>;
+  lanes?: LayoutLaneInput[];
   nodes?: LayoutNodeInput[];
   edges?: LayoutEdgeInput[];
   graph?: {
@@ -204,6 +222,7 @@ export interface LayoutJourneyOptions {
   baseDir?: string;
   defaultProvenance?: Partial<Omit<CaptureProvenance, 'theme'>>;
   spineGap?: number;
+  laneGap?: number;
   maxBranchCols?: number;
 }
 
@@ -211,6 +230,8 @@ export function defineJourney<T extends JourneyDocument | LayoutJourneySpec>(spe
 export function validateJourney(data: JourneyDocument | Record<string, unknown>, options?: ValidateJourneyOptions): Promise<Map<string, string>>;
 export function buildJourney(options: BuildJourneyOptions): Promise<BuildJourneyResult>;
 export function layoutJourney(spec: LayoutJourneySpec, options?: LayoutJourneyOptions): Promise<JourneyDocument>;
-export function readImageDimensions(buf: Buffer): ImageDimensions;
-export function sha256Buffer(buf: Buffer): string;
+export function readImageDimensions(buf: Uint8Array): ImageDimensions;
+export function sha256Buffer(buf: Uint8Array): string;
 export function inspectImage(filePath: string | URL): Promise<ImageInspection>;
+export function minifyCss(source: string): string;
+export function minifyJs(source: string): string;

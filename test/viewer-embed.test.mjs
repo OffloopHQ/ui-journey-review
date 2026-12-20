@@ -77,6 +77,18 @@ describe('Embedded <ui-journey-review> Web Component & runtime sync', () => {
 </body>
 </html>`;
 
+    const subpathHtml = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>Subpath src test</title></head>
+<body>
+  <ui-journey-review id="subpath-viewer" src="/nested/review/journey.json" font-url="/src/viewer/mona-sans.woff2" style="display:block;width:1080px;height:680px;"></ui-journey-review>
+  <script type="module">
+    import '/src/viewer/index.js';
+  </script>
+</body>
+</html>`;
+
+    let nestedJourneyFetches = 0;
     server = http.createServer((req, res) => {
       const reqPath = new URL(req.url, 'http://127.0.0.1').pathname;
       if (reqPath === '/') {
@@ -84,14 +96,32 @@ describe('Embedded <ui-journey-review> Web Component & runtime sync', () => {
         res.end(hostHtml);
         return;
       }
+      if (reqPath === '/subpath') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(subpathHtml);
+        return;
+      }
       if (reqPath === '/journey.json') {
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(exampleJson));
         return;
       }
-      const target = reqPath.startsWith('/assets/')
-        ? path.join(exampleDir, reqPath.slice(1))
-        : path.join(ROOT, reqPath.slice(1));
+      if (reqPath === '/nested/review/journey.json') {
+        nestedJourneyFetches++;
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(exampleJson));
+        return;
+      }
+      if (reqPath === '/__stats') {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ nestedJourneyFetches }));
+        return;
+      }
+      const target = reqPath.startsWith('/nested/review/assets/')
+        ? path.join(exampleDir, reqPath.replace('/nested/review/', ''))
+        : reqPath.startsWith('/assets/')
+          ? path.join(exampleDir, reqPath.slice(1))
+          : path.join(ROOT, reqPath.slice(1));
       if (!existsSync(target)) {
         res.writeHead(404).end('Not found');
         return;
@@ -231,6 +261,24 @@ describe('Embedded <ui-journey-review> Web Component & runtime sync', () => {
       })()`);
       assert.equal(destroyed.controller, null);
       assert.equal(destroyed.dialogs, 0);
+
+      // Subpath src="..." rebases relative assets/ against src URL and fetches only once on upgrade
+      await send('Page.navigate', { url: `${baseUrl}/subpath` });
+      await new Promise(r => setTimeout(r, 900));
+      const subpathState = await evalJs(`(async () => {
+        const el = document.getElementById('subpath-viewer');
+        const imgs = [...el.shadowRoot.querySelectorAll('.screen-frame img')];
+        await Promise.all(imgs.map(img => img.complete ? Promise.resolve() : new Promise(res => { img.onload = img.onerror = res; })));
+        const stats = await (await fetch('/__stats')).json();
+        return {
+          imgSrcs: imgs.map(i => i.src),
+          allLoaded: imgs.length >= 2 && imgs.every(i => i.naturalWidth > 0),
+          nestedJourneyFetches: stats.nestedJourneyFetches,
+        };
+      })()`);
+      assert.equal(subpathState.nestedJourneyFetches, 1, 'src upgrade should fetch journey JSON exactly once');
+      assert.equal(subpathState.allLoaded, true, 'relative assets under nested src path must load cleanly');
+      assert.ok(subpathState.imgSrcs.every(s => s.includes('/nested/review/assets/')), `expected rebased URLs, got ${subpathState.imgSrcs.join(', ')}`);
     } finally {
       ws.close();
     }

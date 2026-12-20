@@ -165,6 +165,16 @@
         "title": { "type": "string", "minLength": 1 },
         "state": { "type": "string" },
         "screen": { "type": "string" },
+        "platform": {
+          "type": "string",
+          "enum": ["desktop-web", "mobile"],
+          "description": "Optional card shape for this node; overrides the screen's and the journey's platform."
+        },
+        "lane": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Lane index (top to bottom) of a main-graph node, set on every main node or on none. Expanding a branch moves the lanes below it."
+        },
         "x": { "type": "number", "minimum": 0 },
         "y": { "type": "number", "minimum": 0 },
         "width": { "type": "number", "exclusiveMinimum": 0 }

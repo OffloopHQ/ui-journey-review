@@ -152,6 +152,10 @@ export async function validateJourney(data, options = {}) {
   const realBaseDir = baseDir ? await realpath(baseDir).catch(() => baseDir) : null;
 
   requireCond(data && typeof data === 'object' && !Array.isArray(data), 'Journey document must be an object');
+  const looksLikeSpec = ('nodes' in data || 'lanes' in data || 'defaultProvenance' in data) && (!data.graph || data.schemaVersion !== 2);
+  if (looksLikeSpec) {
+    throw new Error('Input looks like a concise layout spec; run `ui-journey-review layout` (or `layoutJourney()`) first to produce a v2 journey.json');
+  }
   requireCond(data.schemaVersion === 2, 'schemaVersion must be 2');
   for (const key of ['id', 'title']) {
     requireCond(isNonEmptyString(data[key]), `${key} is required`);
@@ -195,7 +199,13 @@ export async function validateJourney(data, options = {}) {
     const width = n.width ?? 160;
     requireCond(isFiniteNumber(width) && width > 0, `${n.id}: invalid width`);
     requireCond(n.kind !== 'screen' || Object.hasOwn(screens, n.screen), `${n.id}: unknown screenshot`);
+    requireCond(PLATFORMS.has(n.platform ?? 'desktop-web'), `${n.id}: platform must be desktop-web or mobile`);
   }
+  const laneNodes = graph.nodes.filter(n => n.lane !== undefined);
+  requireCond(
+    laneNodes.every(n => Number.isInteger(n.lane) && n.lane >= 0) && [0, graph.nodes.length].includes(laneNodes.length),
+    'lane must be a nonnegative integer on every main node or on none',
+  );
 
   const edgeGroups = [[graph.edges, mainIds]];
   for (const b of branches) {

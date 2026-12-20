@@ -1,5 +1,11 @@
 # ui-journey-review
 
+[![npm version](https://img.shields.io/npm/v/ui-journey-review)](https://www.npmjs.com/package/ui-journey-review)
+[![npm downloads](https://img.shields.io/npm/dm/ui-journey-review)](https://www.npmjs.com/package/ui-journey-review)
+[![skills.sh](https://www.skills.sh/b/OffloopHQ/ui-journey-review)](https://skills.sh/OffloopHQ/ui-journey-review)
+[![CI](https://img.shields.io/github/actions/workflow/status/OffloopHQ/ui-journey-review/validate.yml?branch=main&logo=github&label=CI)](https://github.com/OffloopHQ/ui-journey-review/actions/workflows/validate.yml)
+[![license](https://img.shields.io/github/license/OffloopHQ/ui-journey-review?color=blue)](LICENSE)
+
 **Ask your coding agent to show what it built as an interactive user flow.**
 
 Connect real screenshots, actions, decisions, errors, and collapsible branches onto a single portable pan-and-zoom review canvas—with self-hosted Mona Sans (SIL OFL-1.1), zero external dependencies, and zero remote network requests.
@@ -11,8 +17,10 @@ Connect real screenshots, actions, decisions, errors, and collapsible branches o
 One command installs the self-contained `ui-journey-review` skill (`SKILL.md`, `references/`, `scripts/`, `assets/examples/`, and `agents/`). It needs only **Python 3.10+** and a modern browser, works offline across any repository (iOS, macOS, Electron, Web, Python, Go, etc.), and never touches your project's `package.json`:
 
 ```sh
-npx skills add BIAsia/ui-journey-review --skill ui-journey-review
+npx skills add OffloopHQ/ui-journey-review --skill ui-journey-review
 ```
+
+For non-interactive / CI shells without a TTY, pass `--agent <name> -y` (for example `--agent '*' -y`).
 
 Or clone this repository and copy `skills/ui-journey-review` into your agent's skill directory (keeping `scripts/`, `references/`, `assets/`, and `agents/` together).
 
@@ -68,12 +76,13 @@ npm i ui-journey-review
 
 ```sh
 npx ui-journey-review init my-review
+npx ui-journey-review layout my-review/spec.json --output my-review/journey.json --build dist/review
 npx ui-journey-review validate my-review/journey.json
 npx ui-journey-review build my-review/journey.json --output dist/review
 npx ui-journey-review preview my-review/journey.json
 ```
 
-(In a Node project that already installs `ui-journey-review`, `npx ui-journey-review install-skill` can also link the lightweight skill manifest into `.agents/`, `.claude/`, or `.cursor/`. For standalone cross-repo skill installs without npm, prefer `npx skills add` above.)
+(In a Node project that already installs `ui-journey-review`, `npx ui-journey-review install-skill` copies a self-contained skill—including `SKILL.md`, `references/`, `scripts/`, and `agents/`—into `.agents/`, `.claude/`, or `.cursor/`. For standalone cross-repo skill installs without npm, prefer `npx skills add` above.)
 
 ### Programmatic Node / TypeScript API
 
@@ -127,11 +136,13 @@ await buildJourney({ input: journey, baseDir: './review', output: './dist/review
 
 ### Embeddable Web Component (`<ui-journey-review>`)
 
-Styles are isolated in Shadow DOM and host URL/history stays untouched unless `sync-url` is explicitly set:
+Styles are isolated in Shadow DOM and host URL/history stays untouched unless `sync-url` is explicitly set. Pass data via `.data = journeyJson` or via `src="/path/to/journey.json"` (relative `assets/` paths are resolved against `src`):
 
 ```html
 <script type="module">
   import 'ui-journey-review/viewer';
+  // In Vite / Astro / SvelteKit / Storybook-Vite you can resolve the bundled font via `?url`.
+  // In plain HTML without a bundler, pass a static URL string (e.g. '/mona-sans.woff2') to `font-url`.
   import fontUrl from 'ui-journey-review/mona-sans.woff2?url';
 
   const el = document.querySelector('ui-journey-review');
@@ -169,6 +180,18 @@ npm run sync          # Sync src/viewer -> styles.js & skill runtime
 npm test              # Runs Python, Node, and Headless Chrome test suites
 npm run pack:check    # Inspect published npm tarball contents
 ```
+
+### Releasing
+
+npm, the GitHub Release, and the [showcase site](https://ui-journey.bymona.dev) are always released together, from one tag:
+
+```sh
+npm run release:status                                       # What each channel serves and what is unreleased
+npm run release -- minor --notes "One-line summary" --dry-run # Check everything; change nothing
+npm run release -- minor --notes "One-line summary"           # patch, minor, major, or an exact version
+```
+
+Run it from the latest `origin/main` once its checks pass, with `gh` and `vercel` signed in. It bumps the version, tags it, waits for the `release.yml` workflow to publish to npm, creates the GitHub Release, deploys the site from the tag, and then confirms what every channel serves. If a step fails, run it again with the same exact version to finish the rest. Do not push a `v*` tag or deploy the site by hand. `npx skills add` installs from `main`, so skill changes reach users as soon as they merge.
 
 ## License
 

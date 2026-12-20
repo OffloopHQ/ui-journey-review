@@ -29,6 +29,42 @@ function attachViewerStyles(shadowRoot) {
   shadowRoot.prepend(style);
 }
 
+function resolveAssetSrc(src, baseUrl) {
+  if (typeof src !== 'string' || !src) return src;
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/)/i.test(src)) return src;
+  try {
+    return new URL(src, baseUrl).href;
+  } catch {
+    return src;
+  }
+}
+
+function rebaseJourneyAssets(data, sourceUrl) {
+  if (!data || typeof data !== 'object' || !data.screens || typeof data.screens !== 'object') return data;
+  const baseHref = typeof document !== 'undefined' ? document.baseURI : undefined;
+  let baseUrl;
+  try {
+    baseUrl = new URL(sourceUrl, baseHref);
+  } catch {
+    return data;
+  }
+  const screens = {};
+  for (const [key, screen] of Object.entries(data.screens)) {
+    if (!screen || typeof screen !== 'object' || !screen.variants || typeof screen.variants !== 'object') {
+      screens[key] = screen;
+      continue;
+    }
+    const variants = {};
+    for (const [theme, variant] of Object.entries(screen.variants)) {
+      variants[theme] = variant && typeof variant === 'object' && typeof variant.src === 'string'
+        ? { ...variant, src: resolveAssetSrc(variant.src, baseUrl) }
+        : variant;
+    }
+    screens[key] = { ...screen, variants };
+  }
+  return { ...data, screens };
+}
+
 const BaseElement = typeof HTMLElement !== 'undefined' ? HTMLElement : class {};
 
 /**
@@ -42,6 +78,7 @@ export class UIJourneyReviewElement extends BaseElement {
   #controller = null;
   #container = null;
   #fetchAbort = null;
+  #requestedSrc = null;
 
   constructor() {
     super();
@@ -59,6 +96,9 @@ export class UIJourneyReviewElement extends BaseElement {
   }
 
   set data(value) {
+    this.#fetchAbort?.abort();
+    this.#fetchAbort = null;
+    this.#requestedSrc = null;
     this.#data = value;
     if (this.isConnected) this.#mount();
   }
@@ -73,13 +113,15 @@ export class UIJourneyReviewElement extends BaseElement {
     if (this.#data) {
       this.#mount();
     } else if (this.hasAttribute('src')) {
-      this.#loadSrc(this.getAttribute('src'));
+      const src = this.getAttribute('src');
+      if (src && this.#requestedSrc !== src) this.#loadSrc(src);
     }
   }
 
   disconnectedCallback() {
     this.#fetchAbort?.abort();
     this.#fetchAbort = null;
+    this.#requestedSrc = null;
     this.#controller?.destroy();
     this.#controller = null;
   }
@@ -91,7 +133,7 @@ export class UIJourneyReviewElement extends BaseElement {
     } else if (name === 'theme' && this.#controller && (newValue === 'light' || newValue === 'dark')) {
       if (this.#controller.getTheme() !== newValue) this.#controller.setTheme(newValue, { animate: false });
     } else if (name === 'src' && this.isConnected && newValue) {
-      this.#loadSrc(newValue);
+      if (this.#requestedSrc !== newValue) this.#loadSrc(newValue);
     } else if ((name === 'sync-url' || name === 'persist-theme') && this.isConnected && this.#data) {
       this.#mount();
     }
@@ -101,15 +143,17 @@ export class UIJourneyReviewElement extends BaseElement {
     this.#fetchAbort?.abort();
     const ac = new AbortController();
     this.#fetchAbort = ac;
+    this.#requestedSrc = url;
     try {
       const response = await fetch(url, { signal: ac.signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const json = await response.json();
       if (ac.signal.aborted) return;
-      this.#data = json;
+      this.#data = rebaseJourneyAssets(json, response.url || url);
       this.#mount();
     } catch (err) {
       if (ac.signal.aborted) return;
+      this.#requestedSrc = null;
       this.#controller?.destroy();
       this.#controller = null;
       if (this.#container) {

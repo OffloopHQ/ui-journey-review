@@ -1,6 +1,6 @@
 // Viewer interaction coverage in a real headless Chrome, with no packages:
 // node:test drives the DevTools protocol over Node's built-in WebSocket.
-// Run from the repository root: node --test skills/ui-journey-review/scripts/test_journey.mjs
+// Run from the repository root: node --test test/test_journey.mjs
 // Requires Node 22+ and Chrome or Chromium (set CHROME_PATH if it is not found).
 // Without a browser the suite is skipped locally and fails under CI.
 import { after, before, describe, test } from 'node:test';
@@ -12,8 +12,9 @@ import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const scripts = fileURLToPath(new URL('.', import.meta.url));
-const example = join(scripts, '../assets/examples/viewer-walkthrough');
+const root = fileURLToPath(new URL('..', import.meta.url));
+const scripts = join(root, 'skills/ui-journey-review/scripts');
+const example = join(root, 'skills/ui-journey-review/assets/examples/viewer-walkthrough');
 const chromePath = [
   process.env.CHROME_PATH,
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -116,12 +117,13 @@ async function openPage(path = '/', {width = 900, height = 700, reducedMotion = 
   };
   const page = {
     send, evaluate, waitFor, center, mouse, camera, waitForSettle, wheelPan, bringIntoView,
-    // A precise mouse drag: press, cross the 4px threshold, move to target, release.
+    // A precise mouse drag: press, cross the 4px threshold, move to target, pause briefly so release does not trigger flick inertia, then release.
     async drag(from, [dx, dy], options = {}) {
       const to = [from[0] + dx, from[1] + dy];
       await mouse('mousePressed', from, options);
       await mouse('mouseMoved', [from[0] + Math.sign(dx) * 6, from[1] + Math.sign(dy) * 6], options);
       await mouse('mouseMoved', to, options);
+      await sleep(100);
       await mouse('mouseReleased', to, {button:options.button || 'left', buttons:0});
     },
     // A realistic timed flick gesture that builds release velocity.
@@ -182,19 +184,325 @@ before(async () => {
   cpSync(example, source, {recursive:true});
   const journey = JSON.parse(readFileSync(join(source, 'journey.json'), 'utf8'));
   journey.graph.width = 1600; journey.graph.height = 1400;
-  journey.install = 'npx skills add BIAsia/ui-journey-review';
-  journey.repo = 'https://github.com/BIAsia/ui-journey-review';
+  journey.install = 'npx skills add OffloopHQ/ui-journey-review';
+  journey.repo = 'https://github.com/OffloopHQ/ui-journey-review';
   // One capture declared mobile, to cover both card shapes.
   journey.screens.zoom.platform = 'mobile';
   writeFileSync(join(source, 'journey.json'), JSON.stringify(journey));
   const site = join(work, 'site');
   const built = spawnSync('python3', [join(scripts, 'build.py'), join(source, 'journey.json'), '--output', site], {encoding:'utf8'});
   assert.equal(built.status, 0, built.stderr);
+
+  const multiSrc = join(work, 'multi-src');
+  cpSync(example, multiSrc, {recursive:true});
+  const multiSpec = {
+    id: 'multi-branch-chrome',
+    title: 'Multi-branch Chrome Regression',
+    defaultProvenance: {
+      sourceRevision: 'rev1', device: 'Chrome 1280x820', runtime: 'Chrome',
+      locale: 'en', captureDate: '2026-12-16T00:00:00Z', fixture: true,
+    },
+    screens: {
+      overview: { title: 'Overview', variants: { light: { src: 'assets/outline-light.png' }, dark: { src: 'assets/outline-dark.png' } } },
+      zoom: { title: 'Zoom', variants: { light: { src: 'assets/zoom-light.png' }, dark: { src: 'assets/zoom-dark.png' } } },
+      mobile: { title: 'Mobile', platform: 'mobile', variants: { light: { src: 'assets/zoom-light.png' }, dark: { src: 'assets/zoom-dark.png' } } },
+    },
+    nodes: [
+      { id: 's1', kind: 'screen', screen: 'overview', title: 'Landing / (Open mode)', state: 'Start for free → /login', nextLabel: 'Unregistered user creates workspace' },
+      { id: 's2', kind: 'screen', screen: 'zoom', title: 'Sign up', nextLabel: 'Signed in\nwithout permission' },
+      { id: 's3', kind: 'text', title: 'Continues', state: 'Downstream step' },
+    ],
+    branches: [
+      {
+        id: 'b1', from: 's1', title: 'Invite-required & Waitlist', action: 'If registrationAccess = invite_required',
+        nodes: [
+          { id: 'b1a', kind: 'screen', screen: 'zoom', title: 'Waitlist form', nextLabel: 'Invalid email' },
+          { id: 'b1b', kind: 'screen', screen: 'overview', title: 'Validation error', nextLabel: 'Valid submit → POST /waitlist' },
+          { id: 'b1c', kind: 'screen', screen: 'zoom', title: 'Joined', state: 'Rank + referrals', nextLabel: 'Check Pricing' },
+          { id: 'b1d', kind: 'screen', screen: 'overview', title: 'Pricing (Invite-required)', state: 'Switch CTA' },
+        ],
+        edges: [
+          { from: 's1', to: 'b1a' },
+          { from: 'b1a', to: 'b1b', label: 'Invalid email' },
+          { from: 'b1b', to: 'b1c', label: 'Valid submit → POST /waitlist' },
+          { from: 'b1c', to: 'b1d', label: 'Check Pricing' },
+          { from: 's1', to: 'b1d', label: 'Deep entry row 1' },
+        ],
+      },
+      { id: 'b2', from: 's1', title: 'Waitlist Referral Link', action: 'Open /invite/referral#<token>', nodes: [{ id: 'b2a', kind: 'screen', screen: 'overview', title: 'Referral preview' }] },
+      { id: 'b3', from: 's1', title: 'Shared Channel & File Entry', action: 'Arrive via /share/channel or /share/file', nodes: [{ id: 'b3a', kind: 'screen', screen: 'zoom', title: 'Shared preview' }] },
+      { id: 'b4', from: 's1', title: 'Protected Published Site Gate', action: 'Arrive via /site-access', nodes: [{ id: 'b4a', kind: 'screen', screen: 'overview', title: 'Sign in required' }] },
+      {
+        id: 'b5', from: 's2', title: 'Verification Outcomes', action: 'Other verification outcomes',
+        nodes: [{ id: 'b5a', kind: 'screen', screen: 'zoom', title: 'Expired link' }],
+        edges: [
+          { from: 's2', to: 'b5a', label: 'Lane 1\nmulti-line' },
+          { from: 'b5a', to: 's2', label: 'Return\nto main\nspine' },
+        ],
+      },
+      {
+        id: 'b6', from: 's2', title: 'Compact 1-col Mobile', action: 'Inspect 1-col mobile branch', cols: 1,
+        nodes: [
+          { id: 'b6a', kind: 'screen', screen: 'mobile', title: 'Mobile step 1', nextLabel: 'Long wide centered transition label across mobile branch' },
+          { id: 'b6b', kind: 'screen', screen: 'mobile', title: 'Mobile step 2' },
+        ],
+      },
+    ],
+  };
+  writeFileSync(join(multiSrc, 'spec.json'), JSON.stringify(multiSpec));
+  const multiSite = join(work, 'multi-site');
+  const multiBuilt = spawnSync('python3', [join(scripts, 'layout.py'), join(multiSrc, 'spec.json'), '--output', join(multiSrc, 'journey.json'), '--build', multiSite], {encoding:'utf8'});
+  assert.equal(multiBuilt.status, 0, multiBuilt.stderr);
+
+  const legacySrc = join(work, 'legacy-src');
+  cpSync(multiSrc, legacySrc, {recursive:true});
+  const legacyJourney = JSON.parse(readFileSync(join(legacySrc, 'journey.json'), 'utf8'));
+  // Simulate pre-fix layout.py coordinates: multi-origin branches overlapping triggers, plus a branch->spine return edge and an above-spine custom bus.
+  const spineDeltaY = 164;
+  for (const n of legacyJourney.graph.nodes) n.y += spineDeltaY;
+  for (const e of legacyJourney.graph.edges) {
+    for (const p of e.points) p[1] += spineDeltaY;
+    if (e.labelAt) e.labelAt[1] += spineDeltaY;
+  }
+  legacyJourney.graph.height += spineDeltaY;
+  const b1 = legacyJourney.branches[0];
+  const b5 = legacyJourney.branches[4];
+  const s1Node = legacyJourney.graph.nodes[0];
+  const s2Node = legacyJourney.graph.nodes[1];
+  const s3Node = legacyJourney.graph.nodes[2];
+  const forcedOverlapY = s1Node.y + 390;
+  const shift1 = forcedOverlapY - b1.bounds.y;
+  const shift5 = forcedOverlapY - b5.bounds.y;
+  const shiftBranch = (branch, dy, fromNode, midY) => {
+    branch.bounds.y += dy;
+    for (const n of branch.nodes) n.y += dy;
+    const entryX = fromNode.x + Math.round(fromNode.width / 2);
+    const dstNode = branch.nodes[0];
+    const dstX = dstNode.x + Math.round(dstNode.width / 2);
+    branch.edges[0].points = [[entryX, fromNode.y + 340], [entryX, midY], [dstX, midY], [dstX, branch.bounds.y]];
+    for (const e of branch.edges.slice(1)) {
+      for (const p of e.points) p[1] += dy;
+      if (e.labelAt) e.labelAt[1] += dy;
+    }
+  };
+  shiftBranch(b1, shift1, s1Node, forcedOverlapY - 34);
+  b1.edges[0].label = 'Legacy lane 0';
+  b1.edges[0].labelAt = [Math.round((s1Node.x + 220 + b1.nodes[0].x + 220) / 2), forcedOverlapY - 54];
+  b1.edges.push({
+    from: b1.nodes[3].id,
+    to: b1.nodes[1].id,
+    points: [
+      [b1.nodes[3].x + 220, b1.nodes[3].y],
+      [b1.nodes[3].x + 220, Math.round((b1.nodes[0].y + 380 + b1.nodes[3].y) / 2)],
+      [b1.nodes[1].x + 220, Math.round((b1.nodes[0].y + 380 + b1.nodes[3].y) / 2)],
+      [b1.nodes[1].x + 220, b1.nodes[1].y + 360],
+    ],
+    label: 'Retry up',
+    labelAt: [Math.round((b1.nodes[3].x + b1.nodes[1].x) / 2 + 220), Math.round((b1.nodes[0].y + 380 + b1.nodes[3].y) / 2)],
+  });
+  const row1EntryGutterY = Math.round((b1.nodes[0].y + 380 + b1.nodes[3].y) / 2);
+  b1.edges[4] = {
+    from: s1Node.id,
+    to: b1.nodes[3].id,
+    points: [
+      [s1Node.x + 220, s1Node.y + 340],
+      [s1Node.x + 220, forcedOverlapY - 34],
+      [b1.bounds.x - 14, forcedOverlapY - 34],
+      [b1.bounds.x - 14, row1EntryGutterY],
+      [b1.nodes[3].x + 220, row1EntryGutterY],
+      [b1.nodes[3].x + 220, b1.nodes[3].y],
+    ],
+    label: 'Deep entry row 1',
+    labelAt: [Math.round((b1.bounds.x - 14 + b1.nodes[3].x + 220) / 2), row1EntryGutterY - 20],
+  };
+  b1.edges.push({
+    from: b1.nodes[0].id,
+    to: b1.nodes[3].id,
+    points: [
+      [b1.nodes[0].x + 220, b1.nodes[0].y + 380],
+      [b1.nodes[3].x + 220, b1.nodes[3].y],
+    ],
+    label: 'Vert skip',
+    labelAt: [b1.nodes[0].x + 220, row1EntryGutterY],
+  });
+  b1.edges.push({
+    from: s2Node.id,
+    to: b1.nodes[3].id,
+    points: [
+      [b1.bounds.x + b1.bounds.width + 14, s2Node.y + 340],
+      [b1.bounds.x + b1.bounds.width + 14, row1EntryGutterY],
+      [b1.nodes[3].x + 220, row1EntryGutterY],
+      [b1.nodes[3].x + 220, b1.nodes[3].y],
+    ],
+    label: 'Side align row 1',
+    labelAt: [Math.round((b1.bounds.x + b1.bounds.width + 14 + b1.nodes[3].x + 220) / 2), row1EntryGutterY - 20],
+  });
+  b1.edges.push({
+    from: b1.nodes[3].id,
+    to: s1Node.id,
+    points: [
+      [b1.nodes[3].x + 220, b1.nodes[3].y],
+      [b1.nodes[3].x + 220, row1EntryGutterY],
+      [b1.bounds.x - 14, row1EntryGutterY],
+      [b1.bounds.x - 14, forcedOverlapY - 20],
+      [s1Node.x + 220 - 18, forcedOverlapY - 20],
+      [s1Node.x + 220 - 18, s1Node.y + 340],
+    ],
+    label: 'Return escape',
+    labelAt: [Math.round((b1.nodes[3].x + 220 + b1.bounds.x - 14) / 2), row1EntryGutterY],
+  });
+  b1.edges.push({
+    from: s1Node.id,
+    to: b1.nodes[1].id,
+    points: [
+      [s1Node.x + 220, s1Node.y + 340],
+      [s1Node.x + 220, forcedOverlapY - 46],
+      [b1.nodes[1].x + 220, forcedOverlapY - 46],
+      [b1.nodes[1].x + 220, b1.bounds.y],
+    ],
+    label: 'Cross s2 span',
+    labelAt: [s2Node.x + 220, forcedOverlapY - 66],
+  });
+  shiftBranch(b5, shift5, s2Node, forcedOverlapY - 46);
+  b5.edges[0].labelAt = [Math.round((s2Node.x + 220 + b5.nodes[0].x + 220) / 2), forcedOverlapY - 46 - 29];
+  b5.edges[1] = {
+    from: b5.nodes[0].id,
+    to: s2Node.id,
+    points: [
+      [b5.nodes[0].x + 220, b5.nodes[0].y],
+      [b5.nodes[0].x + 220, b5.bounds.y + 52],
+      [b5.bounds.x - 14, b5.bounds.y + 52],
+      [b5.bounds.x - 14, forcedOverlapY - 26],
+      [s2Node.x + 220 + 18, forcedOverlapY - 26],
+      [s2Node.x + 220 + 18, s2Node.y + 340],
+    ],
+    label: 'Return\nto main\nspine',
+    labelAt: [Math.round((b5.bounds.x - 14 + s2Node.x + 220 + 18) / 2), forcedOverlapY - 26],
+  };
+  const vertB2 = legacyJourney.branches[1];
+  vertB2.bounds.x = s1Node.x - 28;
+  vertB2.bounds.y = forcedOverlapY;
+  vertB2.nodes[0].x = s1Node.x;
+  vertB2.nodes[0].y = forcedOverlapY + 64;
+  vertB2.edges[0] = {
+    from: s1Node.id,
+    to: vertB2.nodes[0].id,
+    points: [[s1Node.x + 220, s1Node.y + 340], [s1Node.x + 220, forcedOverlapY]],
+    label: 'Vert compact',
+    labelAt: [s1Node.x + 220, forcedOverlapY - 24],
+  };
+  const aboveB6 = {
+    id: 'b_above',
+    from: s2Node.id,
+    title: 'Above Spine Branch',
+    action: 'Open above branch',
+    bounds: { x: s2Node.x - 28, y: 8, width: 280, height: 152 },
+    nodes: [{ id: 'b_above_a', kind: 'text', title: 'Upper note', state: 'Custom upward route', x: s2Node.x, y: 72, width: 220 }],
+    edges: [{
+      from: s2Node.id,
+      to: 'b_above_a',
+      points: [[s2Node.x + 220, s2Node.y], [s2Node.x + 220, s2Node.y - 12], [s2Node.x + 110, s2Node.y - 12], [s2Node.x + 110, 160]],
+    }],
+  };
+  legacyJourney.branches = [b1, vertB2, b5, aboveB6];
+  writeFileSync(join(legacySrc, 'journey.json'), JSON.stringify(legacyJourney));
+  const legacySite = join(work, 'legacy-site');
+  const legacyBuilt = spawnSync('python3', [join(scripts, 'build.py'), join(legacySrc, 'journey.json'), '--output', legacySite], {encoding:'utf8'});
+  assert.equal(legacyBuilt.status, 0, legacyBuilt.stderr);
+
+  const lanesSrc = join(work, 'lanes-src');
+  cpSync(example, lanesSrc, {recursive:true});
+  const lanesSpec = {
+    id: 'multi-lane-runtime',
+    title: 'Multi-Lane Runtime Test',
+    platform: 'desktop-web',
+    defaultProvenance: {
+      sourceRevision: 'rev-multi',
+      device: 'Chrome 1280x820',
+      runtime: 'Chrome',
+      locale: 'en',
+      captureDate: '2026-12-19T19:30:00+08:00',
+      fixture: true,
+    },
+    screens: {
+      overview: { title: 'Overview', variants: { light: { src: 'assets/outline-light.png' }, dark: { src: 'assets/outline-dark.png' } } },
+      zoom: { title: 'Zoom', variants: { light: { src: 'assets/zoom-light.png' }, dark: { src: 'assets/zoom-dark.png' } } },
+    },
+    lanes: [
+      {
+        id: 'lane1',
+        title: 'Lane 1 · Desktop',
+        nodes: [
+          { id: 'l1-a', kind: 'screen', screen: 'overview', title: 'Desktop 1', nextLabel: 'Continue' },
+          { id: 'l1-b', kind: 'screen', screen: 'zoom', title: 'Desktop 2' },
+        ],
+        branches: [
+          {
+            id: 'l1-branch',
+            from: 'l1-a',
+            title: 'Desktop modal',
+            action: 'Open modal',
+            nodes: [
+              { id: 'l1-m1', kind: 'screen', screen: 'zoom', title: 'Modal screen' },
+              { id: 'l1-m2', kind: 'screen', screen: 'zoom', title: 'Modal done' },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'lane2',
+        title: 'Lane 2 · Mobile',
+        platform: 'mobile',
+        nodes: [
+          { id: 'l2-a', kind: 'screen', screen: 'overview', title: 'Mobile 1', nextLabel: 'Next' },
+          { id: 'l2-b', kind: 'screen', screen: 'zoom', title: 'Mobile 2' },
+        ],
+        branches: [
+          {
+            id: 'l2-branch',
+            from: 'l2-a',
+            title: 'Mobile retry',
+            action: 'Open retry',
+            nodes: [{ id: 'l2-r1', kind: 'screen', screen: 'zoom', title: 'Retry screen' }],
+          },
+        ],
+      },
+    ],
+    edges: [{ from: 'l1-b', to: 'l2-b', label: 'Handoff' }, { from: 'l2-a', to: 'l1-a' }],
+  };
+  writeFileSync(join(lanesSrc, 'spec.json'), JSON.stringify(lanesSpec));
+  const lanesSite = join(work, 'lanes-site');
+  const lanesBuilt = spawnSync('python3', [join(scripts, 'layout.py'), join(lanesSrc, 'spec.json'), '--output', join(lanesSrc, 'journey.json'), '--build', lanesSite], {encoding:'utf8'});
+  assert.equal(lanesBuilt.status, 0, lanesBuilt.stderr);
+
+  // The same coordinates without `lane`, as any hand-authored journey: its main graph must never move.
+  const fixedJourney = JSON.parse(readFileSync(join(lanesSrc, 'journey.json'), 'utf8'));
+  for (const node of fixedJourney.graph.nodes) delete node.lane;
+  writeFileSync(join(lanesSrc, 'fixed.json'), JSON.stringify(fixedJourney));
+  const fixedSite = join(work, 'fixed-site');
+  const fixedBuilt = spawnSync('python3', [join(scripts, 'build.py'), join(lanesSrc, 'fixed.json'), '--output', fixedSite], {encoding:'utf8'});
+  assert.equal(fixedBuilt.status, 0, fixedBuilt.stderr);
+
   const types = {'.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.png':'image/png', '.json':'application/json', '.woff2':'font/woff2'};
   server = createServer((request, response) => {
-    const path = normalize(decodeURIComponent(new URL(request.url, 'http://localhost').pathname)).replace(/^(\.\.[/\\])+/, '');
-    const file = join(site, path.endsWith('/') ? `${path}index.html` : path);
-    if (!file.startsWith(site) || !existsSync(file)) { response.writeHead(404).end(); return; }
+    const reqPath = normalize(decodeURIComponent(new URL(request.url, 'http://localhost').pathname)).replace(/^(\.\.[/\\])+/, '');
+    let baseDir = site;
+    let relPath = reqPath;
+    if (reqPath === '/multi' || reqPath.startsWith('/multi/')) {
+      baseDir = multiSite;
+      relPath = reqPath.slice('/multi'.length) || '/';
+    } else if (reqPath === '/legacy-overlap' || reqPath.startsWith('/legacy-overlap/')) {
+      baseDir = legacySite;
+      relPath = reqPath.slice('/legacy-overlap'.length) || '/';
+    } else if (reqPath === '/lanes' || reqPath.startsWith('/lanes/')) {
+      baseDir = lanesSite;
+      relPath = reqPath.slice('/lanes'.length) || '/';
+    } else if (reqPath === '/fixed' || reqPath.startsWith('/fixed/')) {
+      baseDir = fixedSite;
+      relPath = reqPath.slice('/fixed'.length) || '/';
+    }
+    const file = join(baseDir, relPath.endsWith('/') ? `${relPath}index.html` : relPath);
+    if (!file.startsWith(baseDir) || !existsSync(file)) { response.writeHead(404).end(); return; }
     response.writeHead(200, {'content-type':types[extname(file)] || 'application/octet-stream'}).end(readFileSync(file));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -204,7 +512,7 @@ before(async () => {
   {stdio:['ignore', 'ignore', 'pipe']});
   const endpoint = await new Promise((resolve, reject) => {
     let log = '';
-    const timer = setTimeout(() => reject(new Error(`Chrome did not start:\n${log}`)), 15000);
+    const timer = setTimeout(() => reject(new Error(`Chrome did not start:\n${log}`)), 30000);
     chrome.stderr.on('data', chunk => {
       log += chunk;
       const match = log.match(/DevTools listening on (ws:\/\/\S+)/);
@@ -599,11 +907,13 @@ describe('journey viewer interactions', {skip}, () => {
     const branchUI = await page.evaluate(`(() => ({
       headerCollapse: document.querySelectorAll('.journey-header .branch-collapse, .header-overflow').length,
       inCanvasFrame: !!document.querySelector('.journey-canvas .branch-region[data-branch="fit"]'),
+      frameHeaderText: document.querySelector('.branch-region')?.textContent?.trim() ?? '',
       collapseLabel: document.querySelector('.branch-region .branch-collapse')?.getAttribute('aria-label'),
       framePointerEvents: getComputedStyle(document.querySelector('.branch-region')).pointerEvents,
     }))()`);
     assert.equal(branchUI.headerCollapse, 0, 'header stays clean when branch expands');
     assert.equal(branchUI.inCanvasFrame, true, 'expanded branch renders inside the canvas');
+    assert.equal(branchUI.frameHeaderText, '', 'expanded branch frame omits redundant title and screen count');
     assert.equal(branchUI.collapseLabel, 'Collapse Fit to screen');
     assert.equal(branchUI.framePointerEvents, 'none', 'empty frame background allows canvas panning');
     await page.click(await page.center('.branch-region .branch-collapse'));
@@ -639,9 +949,9 @@ describe('journey viewer interactions', {skip}, () => {
     await page.evaluate(`navigator.clipboard.writeText = text => { window.__copied = text; return Promise.resolve(); }`);
     await page.click(await page.center('.header-install'));
     await page.waitFor(`document.querySelector('.header-install-status').textContent === 'Copied'`);
-    assert.equal(await page.evaluate('window.__copied'), 'npx skills add BIAsia/ui-journey-review');
+    assert.equal(await page.evaluate('window.__copied'), 'npx skills add OffloopHQ/ui-journey-review');
     assert.deepEqual(await page.evaluate(`(() => { const a = document.querySelector('.header-repo'); return [a.href, a.target, a.rel]; })()`),
-      ['https://github.com/BIAsia/ui-journey-review', '_blank', 'noopener noreferrer']);
+      ['https://github.com/OffloopHQ/ui-journey-review', '_blank', 'noopener noreferrer']);
   }));
 
   test('locates nodes without shifting a canvas that fits across, and collapsing restores the view', () => withPage('/?node=overview', {width:1700, height:1000}, async page => {
@@ -881,6 +1191,362 @@ describe('journey viewer interactions', {skip}, () => {
     assert.ok(reloadState.darkPreloads >= 1, 'dark reload injected dark image preloads');
     assert.equal(reloadState.activeLayer, 'dark');
     await page.evaluate(`localStorage.removeItem('journey-theme')`);
+  }));
+
+  test('renders multi-branch triggers, branch frames, arrows, and long edge labels with zero DOM overlap', () => withPage('/multi/', {width:1400, height:900}, async page => {
+    await page.evaluate(`document.fonts.ready`);
+    // Expand all 6 branches via DOM click to stress worst-case multi-branch canvas.
+    await page.evaluate(`for (const btn of document.querySelectorAll('.branch-trigger')) btn.click();`);
+    await page.waitFor(`document.querySelectorAll('.branch-region').length === 6`, 'all 6 branches expanded');
+    await atFullSize(page);
+    await sleep(400);
+
+    const audit = await page.evaluate(`(() => {
+      const overlaps = (a, b, pad = 0) => !(a.right + pad <= b.left || b.right + pad <= a.left || a.bottom + pad <= b.top || b.bottom + pad <= a.top);
+      const triggers = [...document.querySelectorAll('#node-s1 .branch-trigger')].map(el => el.getBoundingClientRect());
+      const triggerPairsOverlap = [];
+      for (let i = 0; i < triggers.length; i++) {
+        for (let j = i + 1; j < triggers.length; j++) {
+          if (overlaps(triggers[i], triggers[j], -0.5)) triggerPairsOverlap.push([i, j]);
+          // Side-by-side triggers on the same row must have visible horizontal gap (>= 6px).
+          if (Math.abs(triggers[i].top - triggers[j].top) < 4 && Math.abs(triggers[j].left - triggers[i].right) < 6) {
+            triggerPairsOverlap.push(['gap', i, j, triggers[j].left - triggers[i].right]);
+          }
+        }
+      }
+      const maxTriggerBottom = Math.max(...triggers.map(r => r.bottom));
+
+      const regions = [...document.querySelectorAll('.branch-region')].map(el => ({
+        id: el.dataset.branch,
+        rect: el.getBoundingClientRect(),
+        headerText: el.textContent.trim(),
+        collapseRect: el.querySelector('.branch-collapse').getBoundingClientRect(),
+      }));
+      const regionOverTrigger = regions.filter(r => triggers.some(t => overlaps(r.rect, t))).map(r => r.id);
+      const headerIssues = regions.filter(r =>
+        r.headerText !== '' ||
+        r.collapseRect.top < r.rect.top - 1 ||
+        r.collapseRect.right > r.rect.right + 1,
+      ).map(r => r.id);
+
+      const canvasRect = document.querySelector('.journey-canvas').getBoundingClientRect();
+      const s1Entries = [...document.querySelectorAll('.connection[data-from="s1"]:not([data-to="s2"])')].map(path => {
+        const pt0 = path.getPointAtLength(0);
+        const startClientY = canvasRect.top + pt0.y;
+        return { to: path.dataset.to, startClientY, clearance: startClientY - maxTriggerBottom };
+      });
+
+      const labels = [...document.querySelectorAll('.edge-label')];
+      const blockers = [
+        ...document.querySelectorAll('.journey-node .screen-button, .journey-node .screen-title, .journey-node .screen-state, .journey-node.text-node, .branch-trigger, .branch-collapse'),
+      ].map(el => ({ cls: el.className, rect: el.getBoundingClientRect() }));
+      const labelOverlaps = [];
+      for (let i = 0; i < labels.length; i++) {
+        const lbl = labels[i];
+        const lr = lbl.getBoundingClientRect();
+        for (const blk of blockers) {
+          if (overlaps(lr, blk.rect)) {
+            labelOverlaps.push({ label: lbl.textContent, blocker: blk.cls, lr, br: blk.rect });
+          }
+        }
+        for (let j = i + 1; j < labels.length; j++) {
+          if (overlaps(lr, labels[j].getBoundingClientRect())) {
+            labelOverlaps.push({ label: lbl.textContent, blocker: labels[j].textContent });
+          }
+        }
+      }
+      const pathOverlaps = [];
+      const paths = [...document.querySelectorAll('.connection')];
+      for (const path of paths) {
+        const len = path.getTotalLength();
+        for (let d = 0; d <= len; d += 4) {
+          const pt = path.getPointAtLength(d);
+          const px = canvasRect.left + pt.x;
+          const py = canvasRect.top + pt.y;
+          for (const lbl of labels) {
+            const lr = lbl.getBoundingClientRect();
+            const isOwner = lbl.dataset.from === path.dataset.from && lbl.dataset.to === path.dataset.to;
+            // Owner wrap/vertical labels sit on their own midpoint line; non-owner paths and lifted 2-pt horizontal labels must not intersect pills.
+            if (!isOwner && px > lr.left + 1 && px < lr.right - 1 && py > lr.top + 1 && py < lr.bottom - 1) {
+              pathOverlaps.push({ from: path.dataset.from, to: path.dataset.to, label: lbl.textContent });
+              break;
+            }
+            if (isOwner) {
+              const p0 = path.getPointAtLength(0);
+              const p1 = path.getPointAtLength(len);
+              if (Math.abs(p0.y - p1.y) <= 1 && Math.abs(p0.x - p1.x) > 20 && px > lr.left + 1 && px < lr.right - 1 && py > lr.top + 1 && py < lr.bottom - 1) {
+                pathOverlaps.push({ from: path.dataset.from, to: path.dataset.to, ownerHorizontalLabel: lbl.textContent });
+                break;
+              }
+            }
+          }
+        }
+      }
+      const b6Rect = document.querySelector('.branch-region[data-branch="b6"]').getBoundingClientRect();
+      return { triggerCount: triggers.length, triggerPairsOverlap, regionOverTrigger, headerIssues, s1Entries, labelOverlaps, pathOverlaps, b6Width: b6Rect.width };
+    })()`);
+
+    assert.equal(audit.triggerCount, 4);
+    assert.deepEqual(audit.triggerPairsOverlap, []);
+    assert.deepEqual(audit.regionOverTrigger, []);
+    assert.deepEqual(audit.headerIssues, []);
+    for (const entry of audit.s1Entries) {
+      assert.ok(entry.clearance >= 6, `entry arrow to ${entry.to} clears triggers (got ${entry.clearance}px)`);
+    }
+    assert.deepEqual(audit.labelOverlaps, []);
+    assert.deepEqual(audit.pathOverlaps, []);
+    assert.ok(audit.b6Width > 320, `1-col branch preserves widened boxW (got ${audit.b6Width}px)`);
+  }));
+
+  test('runtime guards legacy triggers, preserves multi-origin lane separation, above routes, return edges, row push, and collapse toggle', () => withPage('/legacy-overlap/', {width:1400, height:900}, async page => {
+    await page.evaluate(`document.fonts.ready`);
+    await page.evaluate(`
+      document.querySelector('#node-s1 .branch-trigger').click();
+      for (const btn of document.querySelectorAll('#node-s2 .branch-trigger')) btn.click();
+    `);
+    await page.waitFor(`!!document.querySelector('.branch-region[data-branch="b1"]') && !!document.querySelector('.branch-region[data-branch="b5"]') && !!document.querySelector('.branch-region[data-branch="b_above"]')`, 'legacy branches expanded');
+    await atFullSize(page);
+    await sleep(400);
+
+    // Check b1 collapse and re-expand restores clean shifted state.
+    await page.evaluate(`document.querySelector('.branch-region[data-branch="b1"] .branch-collapse').click();`);
+    await page.waitFor(`!document.querySelector('.branch-region[data-branch="b1"]')`, 'b1 collapsed');
+    await page.evaluate(`document.querySelector('#node-s1 .branch-trigger').click();`);
+    await page.waitFor(`!!document.querySelector('.branch-region[data-branch="b1"]')`, 'b1 re-expanded');
+    await atFullSize(page);
+    await sleep(400);
+
+    // Inflate row-0 cards (#node-b1b taller than #node-b1a) and #node-s2 triggers, then re-trigger sync via sibling branch b2.
+    await page.evaluate(`
+      document.head.append(Object.assign(document.createElement('style'), {textContent:'#node-b1a .screen-title { margin-bottom: 80px; } #node-b1b .screen-title { margin-bottom: 140px; } #node-s2 .branch-triggers { margin-top: 84px; } .edge-label[data-from="s1"][data-to="s2"] { max-width: 90px !important; white-space: normal; }'}));
+      document.querySelectorAll('#node-s1 .branch-trigger')[1].click();
+    `);
+    await page.waitFor(`!!document.querySelector('.branch-region[data-branch="b2"]')`, 'b2 expanded to re-sync layout');
+    await atFullSize(page);
+    await sleep(400);
+
+    const defended = await page.evaluate(`(() => {
+      const triggers = [...document.querySelectorAll('#node-s1 .branch-trigger')].map(el => el.getBoundingClientRect());
+      const maxTriggerBottom = Math.max(...triggers.map(r => r.bottom));
+      const s2Triggers = [...document.querySelectorAll('#node-s2 .branch-trigger')].map(el => el.getBoundingClientRect());
+      const s2TriggerBottom = Math.max(...s2Triggers.map(r => r.bottom));
+      const regionRect = document.querySelector('.branch-region[data-branch="b1"]').getBoundingClientRect();
+      const canvasRect = document.querySelector('.journey-canvas').getBoundingClientRect();
+      const busYFromPath = el => Number(el.getAttribute('d').match(/Q *[-0-9.]+ +([-0-9.]+)/)?.[1]);
+      const b1Entry = document.querySelector('.connection[data-from="s1"][data-to="b1a"]');
+      const b1dEntry = document.querySelector('.connection[data-from="s1"][data-to="b1d"]');
+      const b1EntryLblEl = document.querySelector('.edge-label[data-from="s1"][data-to="b1a"]');
+      const b5Entry = document.querySelector('.connection[data-from="s2"][data-to="b5a"]');
+      const b5EntryLbl = document.querySelector('.edge-label[data-from="s2"][data-to="b5a"]').getBoundingClientRect();
+      const b1MidY = busYFromPath(b1Entry);
+      const b5MidY = busYFromPath(b5Entry);
+      const b1dStartY = canvasRect.top + b1dEntry.getPointAtLength(0).y;
+      const retEdge = document.querySelector('.connection[data-from="b5a"][data-to="s2"]');
+      const b5aRect = document.querySelector('#node-b5a').getBoundingClientRect();
+      const retStartClientY = canvasRect.top + retEdge.getPointAtLength(0).y;
+      const ret5Lbl = document.querySelector('.edge-label[data-from="b5a"][data-to="s2"]').getBoundingClientRect();
+      const crossS2BusY = busYFromPath(document.querySelector('.connection[data-from="s1"][data-to="b1b"]'));
+      const crossS2Lbl = document.querySelector('.edge-label[data-from="s1"][data-to="b1b"]').getBoundingClientRect();
+      const retEscLbl = document.querySelector('.edge-label[data-from="b1d"][data-to="s1"]').getBoundingClientRect();
+      const b2VertEdge = document.querySelector('.connection[data-from="s1"][data-to="b2a"]');
+      const b2VertLbl = document.querySelector('.edge-label[data-from="s1"][data-to="b2a"]').getBoundingClientRect();
+      const startClientY = canvasRect.top + b1Entry.getPointAtLength(0).y;
+      const b6Entry = document.querySelector('.connection[data-from="s2"][data-to="b_above_a"]');
+      const b6MidY = Math.round(b6Entry.getPointAtLength(b6Entry.getTotalLength() / 2).y);
+      const b1bRect = document.querySelector('#node-b1b').getBoundingClientRect();
+      const b1dRect = document.querySelector('#node-b1d').getBoundingClientRect();
+      const wrapLbl = document.querySelector('.edge-label[data-from="b1c"][data-to="b1d"]').getBoundingClientRect();
+      const row1EntryLbl = document.querySelector('.edge-label[data-from="s1"][data-to="b1d"]').getBoundingClientRect();
+      const vertSkipLbl = document.querySelector('.edge-label[data-from="b1a"][data-to="b1d"]').getBoundingClientRect();
+      const sideRow1Lbl = document.querySelector('.edge-label[data-from="s2"][data-to="b1d"]').getBoundingClientRect();
+      const retryLbl = document.querySelector('.edge-label[data-from="b1d"][data-to="b1b"]').getBoundingClientRect();
+      const wrapSpineLbl = document.querySelector('.edge-label[data-from="s1"][data-to="s2"]').getBoundingClientRect();
+      const s1s2Path = document.querySelector('.connection[data-from="s1"][data-to="s2"]');
+      const s1s2ClientY = canvasRect.top + s1s2Path.getPointAtLength(0).y;
+      return {
+        regionGap: regionRect.top - maxTriggerBottom,
+        arrowClearance: startClientY - maxTriggerBottom,
+        row1EntryClearance: b1dStartY - maxTriggerBottom,
+        b5MultiLineEntryClearance: b5EntryLbl.top - s2TriggerBottom,
+        crossS2SpanBusClearance: (canvasRect.top + crossS2BusY) - s2TriggerBottom,
+        crossS2SpanLblClearance: crossS2Lbl.top - s2TriggerBottom,
+        b5Ret3LineClearance: ret5Lbl.top - s2TriggerBottom,
+        b1dRetEscClearance: retEscLbl.top - b1bRect.bottom,
+        b2VertClearance: b2VertLbl.top - (canvasRect.top + b2VertEdge.getPointAtLength(0).y),
+        b2VertEndClearance: (canvasRect.top + b2VertEdge.getPointAtLength(b2VertEdge.getTotalLength()).y) - b2VertLbl.bottom,
+        entryLabelDelta: Math.abs(parseFloat(b1EntryLblEl.style.top) - (b1MidY - 20)),
+        b1MidY,
+        b5MidY,
+        retAlignDelta: Math.abs(retStartClientY - b5aRect.top),
+        b6MidY,
+        row1Clearance: b1dRect.top - b1bRect.bottom,
+        wrapLblClearance: wrapLbl.top - b1bRect.bottom,
+        row1EntryLblClearance: row1EntryLbl.top - b1bRect.bottom,
+        vertSkipLblClearance: vertSkipLbl.top - b1bRect.bottom,
+        sideRow1LblClearance: sideRow1Lbl.top - b1bRect.bottom,
+        retryLblClearance: retryLbl.top - b1bRect.bottom,
+        spineWrappedLblClearance: s1s2ClientY - wrapSpineLbl.bottom,
+      };
+    })()`);
+
+    assert.ok(defended.regionGap >= 48, `runtime pushed legacy branch clear of triggers (got ${defended.regionGap}px)`);
+    assert.ok(defended.arrowClearance >= 6, `runtime anchored entry arrow below triggers (got ${defended.arrowClearance}px)`);
+    assert.ok(defended.row1EntryClearance >= 6, `6-pt spine->row1 entry arrow clears triggers (got ${defended.row1EntryClearance}px)`);
+    assert.ok(defended.b5MultiLineEntryClearance >= 4, `multi-line entry label clears grown spine triggers (got ${defended.b5MultiLineEntryClearance}px)`);
+    assert.ok(defended.crossS2SpanBusClearance >= 8, `entry bus spanning non-origin spine node clears its triggers (got ${defended.crossS2SpanBusClearance}px)`);
+    assert.ok(defended.crossS2SpanLblClearance >= 4, `entry label spanning non-origin spine node clears its triggers (got ${defended.crossS2SpanLblClearance}px)`);
+    assert.ok(defended.b5Ret3LineClearance >= 4, `6-pt 3-line return label clears grown spine triggers under dy > 0 (got ${defended.b5Ret3LineClearance}px)`);
+    assert.ok(defended.b1dRetEscClearance >= 4, `6-pt return escape gutter label clears taller row-0 sibling (got ${defended.b1dRetEscClearance}px)`);
+    assert.ok(defended.b2VertClearance >= 4, `2-pt vertical entry label near [rawBoundY-40, rawBoundY] clears snapped arrow start (got ${defended.b2VertClearance}px)`);
+    assert.ok(defended.b2VertEndClearance >= 4, `2-pt vertical entry label clears branch box top (got ${defended.b2VertEndClearance}px)`);
+    assert.ok(defended.entryLabelDelta <= 4, `entry label near [rawBoundY-40, rawBoundY) tracks lane under dy > 0 (delta=${defended.entryLabelDelta})`);
+    assert.notEqual(defended.b1MidY, defended.b5MidY, 'distinct origin bus lanes stay separated even when dy > 0');
+    assert.ok(defended.retAlignDelta <= 2, `branch->spine return edge starts on shifted branch node (delta=${defended.retAlignDelta})`);
+    assert.equal(defended.b6MidY, 208, 'upward custom 4-pt edge keeps original midY instead of overwriting to midpoint');
+    assert.ok(defended.row1Clearance >= 48, `row 1 shifts down cleanly when tall row-0 sibling wraps (got ${defended.row1Clearance}px)`);
+    assert.ok(defended.wrapLblClearance >= 4, `cross-row wrap label clears tall row-0 sibling (got ${defended.wrapLblClearance}px)`);
+    assert.ok(defended.row1EntryLblClearance >= 4, `6-pt spine->row1 gutter label clears tall row-0 sibling (got ${defended.row1EntryLblClearance}px)`);
+    assert.ok(defended.vertSkipLblClearance >= 4, `2-pt vertical cross-band label clears taller row-0 sibling (got ${defended.vertSkipLblClearance}px)`);
+    assert.ok(defended.sideRow1LblClearance >= 4, `4-pt side-aligned spine->row1 gutter label clears tall row-0 sibling (got ${defended.sideRow1LblClearance}px)`);
+    assert.ok(defended.retryLblClearance >= 4, `upward retry label clears tall row-0 sibling (got ${defended.retryLblClearance}px)`);
+    assert.ok(defended.spineWrappedLblClearance >= 4, `wrapped horizontal edge label lifts off arrow (got ${defended.spineWrappedLblClearance}px)`);
+  }));
+
+  test('multi-lane layout stays compact when collapsed and pushes lower lanes clear when an upper branch expands', () => withPage('/lanes/', {width:1400, height:900}, async page => {
+    await page.evaluate(`document.fonts.ready`);
+    await page.waitFor(`document.querySelectorAll('.journey-node').length === 6`, 'all 6 lane nodes rendered');
+    await atFullSize(page);
+
+    const initial = await page.evaluate(`(() => {
+      const l1 = document.querySelector('#node-l1-a').getBoundingClientRect();
+      const l2 = document.querySelector('#node-l2-a').getBoundingClientRect();
+      const h2 = document.querySelector('#node-lane2-header').getBoundingClientRect();
+      return {
+        l1Bottom: l1.bottom,
+        l2Top: l2.top,
+        h2Top: h2.top,
+        gap: l2.top - l1.bottom,
+      };
+    })()`);
+    assert.ok(initial.gap >= 60 && initial.gap <= 220, `collapsed lanes stay compact (gap=${initial.gap}px)`);
+
+    // Expand Lane 1 branch -> Lane 2 and its edges must shift down clear of Lane 1's expanded branch.
+    await page.evaluate(`document.querySelector('#node-l1-a .branch-trigger').click()`);
+    await page.waitFor(`!!document.querySelector('.branch-region[data-branch="l1-branch"]')`, 'lane1 branch expanded');
+    await atFullSize(page);
+    await sleep(300);
+
+    const expanded1 = await page.evaluate(`(() => {
+      const r1 = document.querySelector('.branch-region[data-branch="l1-branch"]').getBoundingClientRect();
+      const l2 = document.querySelector('#node-l2-a').getBoundingClientRect();
+      const h2 = document.querySelector('#node-lane2-header').getBoundingClientRect();
+      const cross = document.querySelector('.connection[data-from="l1-b"][data-to="l2-b"]');
+      const canvasRect = document.querySelector('.journey-canvas').getBoundingClientRect();
+      const l2b = document.querySelector('#node-l2-b').getBoundingClientRect();
+      return {
+        clearance: l2.top - r1.bottom,
+        headerShifted: h2.top - ${initial.h2Top},
+        nodeShifted: l2.top - ${initial.l2Top},
+        crossEndDelta: Math.abs((canvasRect.top + cross.getPointAtLength(cross.getTotalLength()).y) - l2b.top),
+      };
+    })()`);
+    assert.ok(expanded1.clearance >= 60, `lane 2 shifts clear below lane 1 expanded branch (clearance=${expanded1.clearance}px)`);
+    assert.ok(expanded1.headerShifted > 200 && Math.abs(expanded1.headerShifted - expanded1.nodeShifted) <= 2, 'lane 2 header shifts rigidly with lane 2 nodes');
+    assert.ok(expanded1.crossEndDelta <= 4, `cross-lane edge tracks shifted lane 2 target (delta=${expanded1.crossEndDelta}px)`);
+
+    // Also expand Lane 2 branch simultaneously -> must sit cleanly below shifted Lane 2.
+    await page.evaluate(`document.querySelector('#node-l2-a .branch-trigger').click()`);
+    await page.waitFor(`!!document.querySelector('.branch-region[data-branch="l2-branch"]')`, 'lane2 branch expanded');
+    await atFullSize(page);
+    await sleep(300);
+
+    const expandedBoth = await page.evaluate(`(() => {
+      const r1 = document.querySelector('.branch-region[data-branch="l1-branch"]').getBoundingClientRect();
+      const l2 = document.querySelector('#node-l2-a').getBoundingClientRect();
+      const r2 = document.querySelector('.branch-region[data-branch="l2-branch"]').getBoundingClientRect();
+      return {
+        l2ClearOfR1: l2.top - r1.bottom,
+        r2ClearOfL2: r2.top - l2.bottom,
+      };
+    })()`);
+    assert.ok(expandedBoth.l2ClearOfR1 >= 60, `lane 2 stays clear of lane 1 branch (got ${expandedBoth.l2ClearOfR1}px)`);
+    assert.ok(expandedBoth.r2ClearOfL2 >= 40, `lane 2 branch sits cleanly below shifted lane 2 (got ${expandedBoth.r2ClearOfL2}px)`);
+
+    // Collapse Lane 1 branch -> Lane 2 pulls back up to compact initial position.
+    await page.evaluate(`document.querySelector('.branch-region[data-branch="l1-branch"] .branch-collapse').click()`);
+    await page.waitFor(`!document.querySelector('.branch-region[data-branch="l1-branch"]')`, 'lane1 branch collapsed');
+    await atFullSize(page);
+    await sleep(300);
+
+    const collapsedBack = await page.evaluate(`(() => {
+      const l1 = document.querySelector('#node-l1-a').getBoundingClientRect();
+      const l2 = document.querySelector('#node-l2-a').getBoundingClientRect();
+      return { gap: l2.top - l1.bottom };
+    })()`);
+    assert.ok(Math.abs(collapsedBack.gap - initial.gap) <= 2, `collapsing lane 1 restores compact gap (got ${collapsedBack.gap}px vs ${initial.gap}px)`);
+  }));
+
+  // Canvas-space length of every main edge that runs behind a card or an open branch, plus labels on top of one.
+  const LANE_CONFLICTS = `(() => {
+    const box = el => ({id:el.dataset.node || el.dataset.branch, x:el.offsetLeft, y:el.offsetTop, w:el.offsetWidth, h:el.offsetHeight});
+    const boxes = [...document.querySelectorAll('.journey-node, .branch-region')].map(box);
+    const main = new Set([...document.querySelectorAll('.journey-node:not(.branch-node)')].map(el => el.dataset.node));
+    const found = [];
+    for (const path of document.querySelectorAll('path.connection')) {
+      const {from, to} = path.dataset;
+      if (!main.has(from) || !main.has(to)) continue;
+      for (const b of boxes) {
+        let inside = 0;
+        for (let at = 0; at <= path.getTotalLength(); at += 4) {
+          const p = path.getPointAtLength(at);
+          if (p.x > b.x + 4 && p.x < b.x + b.w - 4 && p.y > b.y + 4 && p.y < b.y + b.h - 4) inside += 4;
+        }
+        if (inside > 8) found.push(from + '->' + to + ' through ' + b.id + ' for ' + inside + 'px');
+      }
+    }
+    for (const label of document.querySelectorAll('.edge-label')) {
+      if (!main.has(label.dataset.from) || !main.has(label.dataset.to)) continue;
+      const x = parseFloat(label.style.left), y = parseFloat(label.style.top), w = label.offsetWidth / 2, h = label.offsetHeight / 2;
+      for (const b of boxes) if (x + w > b.x && x - w < b.x + b.w && y + h > b.y && y - h < b.y + b.h) found.push(label.textContent + ' over ' + b.id);
+    }
+    return found;
+  })()`;
+
+  test('edges between lanes go around an open branch, and a saved view follows its lane', () => withPage('/lanes/', {width:1400, height:900, reducedMotion:true}, async page => {
+    await page.evaluate(`document.fonts.ready`);
+    const toggle = async id => {
+      await page.evaluate(`document.querySelector('#node-${id} .branch-trigger').click()`);
+      await page.waitForSettle();
+    };
+    const triggerTop = id => page.evaluate(`document.querySelector('#node-${id} .branch-trigger').getBoundingClientRect().top`);
+    assert.equal(await page.evaluate(`document.querySelector('#node-l2-a .screen-button').dataset.platform`), 'mobile', 'lane platform shapes its cards');
+    assert.equal(await page.evaluate(`document.querySelector('#node-l1-a .screen-button').dataset.platform`), 'desktop-web');
+    assert.deepEqual(await page.evaluate(LANE_CONFLICTS), [], 'collapsed lanes');
+    const paths = `[...document.querySelectorAll('path.connection')].map(path => path.getAttribute('d')).join('|')`;
+    const before = await page.evaluate(paths);
+
+    await toggle('l1-a');
+    assert.deepEqual(await page.evaluate(LANE_CONFLICTS), [], 'lane 1 branch open');
+    await page.bringIntoView('#node-l2-a .branch-trigger');
+    await page.waitForSettle();
+    const seenAt = await triggerTop('l2-a');
+    await toggle('l2-a');
+    assert.deepEqual(await page.evaluate(LANE_CONFLICTS), [], 'both branches open');
+    // Closing lane 1 pulls lane 2 up, so lane 2's saved view has to follow it.
+    await toggle('l1-a');
+    await toggle('l2-a');
+    const restoredAt = await triggerTop('l2-a');
+    assert.ok(Math.abs(restoredAt - seenAt) <= 1, `lane 2 trigger returns to ${seenAt} (got ${restoredAt})`);
+    assert.equal(await page.evaluate(paths), before, 'collapsing restores every route');
+  }));
+
+  test('a journey without lanes keeps its main nodes where they were authored', () => withPage('/fixed/', {width:1400, height:900, reducedMotion:true}, async page => {
+    await page.evaluate(`document.fonts.ready`);
+    const tops = `[...document.querySelectorAll('.journey-node:not(.branch-node)')].map(el => el.style.top).join()`;
+    const before = await page.evaluate(tops);
+    await page.evaluate(`document.querySelector('#node-l1-a .branch-trigger').click()`);
+    await page.waitFor(`!!document.querySelector('.branch-region[data-branch="l1-branch"]')`, 'branch expanded');
+    assert.equal(await page.evaluate(tops), before);
   }));
 
   test('follows a data-theme set by the host page, and the system scheme when the host clears it', () => withPage('/', async page => {

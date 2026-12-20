@@ -1,5 +1,11 @@
 import type { JourneyDocument, JourneyNode, JourneyTheme } from '../index.js';
 
+export interface JourneyPaletteAction {
+  label: string;
+  meta?: string;
+  run: () => void;
+}
+
 export interface MountJourneyOptions {
   /** Mount as full-page standalone viewer (default: false). */
   standalone?: boolean;
@@ -21,6 +27,8 @@ export interface MountJourneyOptions {
   onThemeChange?: (theme: JourneyTheme) => void;
   /** Callback fired whenever a screen is opened or stepped to in the detail viewer. */
   onSelectScreen?: (node: JourneyNode) => void;
+  /** Optional custom actions appended to the quick-jump command palette (`Cmd/Ctrl+K`). */
+  actions?: JourneyPaletteAction[];
 }
 
 export interface JourneyController {
@@ -33,6 +41,8 @@ export interface JourneyController {
   closeDetail(options?: { restore?: boolean; animate?: boolean }): void;
   expandBranch(id: string): void;
   collapseBranch(id: string): void;
+  openPalette(): void;
+  addPaletteAction(action: JourneyPaletteAction): void;
 }
 
 export const VIEWER_CSS: string;
@@ -42,6 +52,12 @@ export function mountJourney(
   data: JourneyDocument,
   options?: MountJourneyOptions,
 ): JourneyController;
+
+export interface UIJourneyReviewEventMap {
+  'journey-screen-select': CustomEvent<{ node: JourneyNode }>;
+  'journey-theme-change': CustomEvent<{ theme: JourneyTheme }>;
+  'journey-error': CustomEvent<unknown>;
+}
 
 export class UIJourneyReviewElement extends HTMLElement {
   data: JourneyDocument | null;
@@ -54,6 +70,36 @@ export class UIJourneyReviewElement extends HTMLElement {
   closeDetail(options?: { restore?: boolean; animate?: boolean }): void;
   expandBranch(id: string): void;
   collapseBranch(id: string): void;
+  addEventListener<K extends keyof UIJourneyReviewEventMap>(
+    type: K,
+    listener: (this: UIJourneyReviewElement, ev: UIJourneyReviewEventMap[K]) => unknown,
+    options?: boolean | AddEventListenerOptions,
+  ): void;
+  addEventListener<K extends keyof HTMLElementEventMap>(
+    type: K,
+    listener: (this: UIJourneyReviewElement, ev: HTMLElementEventMap[K]) => unknown,
+    options?: boolean | AddEventListenerOptions,
+  ): void;
+  addEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | AddEventListenerOptions,
+  ): void;
+  removeEventListener<K extends keyof UIJourneyReviewEventMap>(
+    type: K,
+    listener: (this: UIJourneyReviewElement, ev: UIJourneyReviewEventMap[K]) => unknown,
+    options?: boolean | EventListenerOptions,
+  ): void;
+  removeEventListener<K extends keyof HTMLElementEventMap>(
+    type: K,
+    listener: (this: UIJourneyReviewElement, ev: HTMLElementEventMap[K]) => unknown,
+    options?: boolean | EventListenerOptions,
+  ): void;
+  removeEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | EventListenerOptions,
+  ): void;
 }
 
 export function registerJourneyElement(tagName?: string): typeof UIJourneyReviewElement;

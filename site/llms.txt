@@ -1,10 +1,10 @@
-# ui-journey-review — Agent Quickstart
+# ui-journey-review
 
-Use `ui-journey-review` to turn implemented UI into a navigable user-flow review canvas (real Light/Dark captures, actions, decisions, errors, and collapsible branches).
+> Ask your coding agent to show what it built as an interactive pan-and-zoom user flow canvas—connecting real Light/Dark screenshots, actions, decisions, errors, and collapsible branches with zero external dependencies and zero remote network requests.
 
 ## 1. Install the Agent Skill (recommended, works in any repo)
 ```sh
-npx skills add BIAsia/ui-journey-review --skill ui-journey-review
+npx skills add OffloopHQ/ui-journey-review --skill ui-journey-review
 ```
 Self-contained with zero runtime dependencies (requires only **Python 3.10+** and a modern browser). Works across iOS, macOS, Electron, Web, and any repository without touching `package.json`. Read `SKILL.md` and `references/` inside the installed skill before starting a review.
 
@@ -26,6 +26,14 @@ Self-contained with zero runtime dependencies (requires only **Python 3.10+** an
 ## Optional: JS/TS npm package (Playwright / CI / Web Component)
 For JavaScript/TypeScript pipelines or embedding `<ui-journey-review>` inside a web app:
 - `npm i ui-journey-review`
+- Node CLI: `npx ui-journey-review init|layout|validate|build|preview|install-skill`
 - Programmatic API: `import { defineJourney, layoutJourney, buildJourney } from 'ui-journey-review'`
 - Shadow DOM Web Component: `import 'ui-journey-review/viewer'` → `<ui-journey-review>`
 - JSON Schema: `https://unpkg.com/ui-journey-review/src/schema.json`
+
+## Discovery & Companion Endpoints
+- [Interactive Showcase Canvas](https://ui-journey.bymona.dev/): Live 23-screen (46 Light/Dark capture) iOS onboarding flow demo.
+- [Complete Documentation (llms-full.txt)](https://ui-journey.bymona.dev/llms-full.txt): Single-file flattened context (`README.md`, `SKILL.md`, and reference specifications).
+- [Agent Skills Discovery (RFC v0.2.0)](https://ui-journey.bymona.dev/.well-known/agent-skills/index.json): Machine-readable skill manifest with SHA-256 digest.
+- [Atom Release Feed](https://ui-journey.bymona.dev/feed.xml) / [JSON Feed 1.1](https://ui-journey.bymona.dev/feed.json): Subscribe to package and skill releases.
+- [GitHub Repository](https://github.com/OffloopHQ/ui-journey-review): Source code, issue tracker, and MIT license.
