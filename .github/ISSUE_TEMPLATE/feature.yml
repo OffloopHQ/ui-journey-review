@@ -1,0 +1,33 @@
+name: Feature request
+description: A change or addition you would like.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Pull requests are limited to collaborators, so this issue is how a change reaches `main`. A maintainer writes it and credits you in the commit. See [CONTRIBUTING.md](https://github.com/OffloopHQ/ui-journey-review/blob/main/CONTRIBUTING.md).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to do, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: What you would like to happen. Mention the surface it touches (journey schema, CLI, Node API, viewer, agent skill).
+    validations:
+      required: true
+  - type: textarea
+    id: proposed-fix
+    attributes:
+      label: Proposed implementation (optional)
+      description: An approach or a diff. Treated as a sketch, never applied as is. If the change is built on it, you are credited as co-author.
+  - type: checkboxes
+    id: credit
+    attributes:
+      label: Credit
+      options:
+        - label: Do not name me in the commit or the release notes.
