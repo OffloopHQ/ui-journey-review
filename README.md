@@ -191,7 +191,11 @@ npm run release -- minor --notes "One-line summary" --dry-run # Check everything
 npm run release -- minor --notes "One-line summary"           # patch, minor, major, or an exact version
 ```
 
-Run it from the latest `origin/main` once its checks pass, with `gh` and `vercel` signed in. It bumps the version, tags it, waits for the `release.yml` workflow to publish to npm, creates the GitHub Release, deploys the site from the tag, and then confirms what every channel serves. If a step fails, run it again with the same exact version to finish the rest. Do not push a `v*` tag or deploy the site by hand. `npx skills add` installs from `main`, so skill changes reach users as soon as they merge.
+Run it from the latest `origin/main` once its checks pass, with `gh` and `vercel` signed in. It bumps the version, tags it, waits for the `release.yml` workflow to publish to npm (approve the `publish` deployment when it prints the link), creates the GitHub Release with a Thanks section for everyone credited since the last release, deploys the site from the tag, and then confirms what every channel serves. If a step fails, run it again with the same exact version to finish the rest. Do not push a `v*` tag or deploy the site by hand. `npx skills add` installs from `main`, so skill changes reach users as soon as they merge.
+
+## Contributing
+
+Issues are welcome; pull requests are limited to collaborators. A maintainer writes every change and credits the people behind it in the commit and the release notes. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

@@ -16,6 +16,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { BUILD_CONTEXT_FILE, readBuildContext } from './build-site.mjs';
+import { thanksFor } from './credit.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PKG_PATH = path.join(ROOT, 'package.json');
@@ -134,12 +135,17 @@ async function tagRelease(version, notes) {
   }
 }
 
-/** The tag starts release.yml, which tests and publishes to npm. */
-async function waitForNpm(version, minutes = 10) {
+/** The tag starts release.yml, which waits for a maintainer to approve the `publish` environment, then tests and publishes to npm. */
+async function waitForNpm(version, minutes = 30) {
   const isPublished = () => attempt(() => run('npm', ['view', `${PACKAGE}@${version}`, 'version', '--prefer-online'])) === version;
+  let asked = false;
   for (const end = Date.now() + minutes * 60000; Date.now() < end; await sleep(10000)) {
     if (isPublished()) return;
-    const [job] = JSON.parse(run('gh', ['run', 'list', '--repo', REPO, '--workflow', 'release.yml', '--branch', `v${version}`, '--limit', '1', '--json', 'databaseId,status,conclusion']));
+    const [job] = JSON.parse(run('gh', ['run', 'list', '--repo', REPO, '--workflow', 'release.yml', '--branch', `v${version}`, '--limit', '1', '--json', 'databaseId,status,conclusion,url']));
+    if (job?.status === 'waiting' && !asked) {
+      asked = true;
+      console.log(`Approve the npm publish (Review deployments -> publish): ${job.url}`);
+    }
     if (job?.status === 'completed' && job.conclusion !== 'success') {
       throw new Error(`npm publish failed. See \`gh run view ${job.databaseId} --log-failed\`, rerun it with \`gh run rerun ${job.databaseId} --failed\`, then run this release again`);
     }
@@ -176,6 +182,12 @@ async function releaseSite(ref, version, { deploy }) {
   }
 }
 
+/** Thanks for everyone credited (see CONTRIBUTING.md) between the last release before `version` and `ref`. */
+function releaseThanks(ref, version) {
+  const previous = attempt(() => run('git', ['describe', '--tags', '--abbrev=0', '--match', 'v*', '--exclude', `v${version}`, ref]));
+  return previous ? thanksFor(`${previous}..${ref}`) : '';
+}
+
 async function release(request, { notes, dryRun }) {
   run('gh', ['auth', 'status']);
   run('vercel', ['whoami']);
@@ -188,6 +200,8 @@ async function release(request, { notes, dryRun }) {
     const ref = tagged ? `v${version}` : 'HEAD';
     const built = tagged ? version : state.main;
     await releaseSite(ref, built, { deploy: false });
+    const thanks = releaseThanks(ref, version);
+    if (thanks) console.log(`The GitHub Release will end with:\n\n${thanks}\n`);
     console.log(`Dry run passed for ${version}: the checks and the site build work. Nothing was pushed, published, or deployed.`);
     return;
   }
@@ -203,7 +217,10 @@ async function release(request, { notes, dryRun }) {
   step(`GitHub Release v${version}`, hasRelease);
   if (!hasRelease) {
     const summary = run('git', ['tag', '-l', '--format=%(subject)', `v${version}`]);
-    run('gh', ['release', 'create', `v${version}`, '--repo', REPO, '--verify-tag', '--title', `v${version}`, '--notes', summary, '--generate-notes']);
+    // gh puts --notes before generated notes, and the Thanks section belongs after them, so build the body here.
+    const generated = run('gh', ['api', `repos/${REPO}/releases/generate-notes`, '-f', `tag_name=v${version}`, '--jq', '.body']);
+    const notes = [summary, generated, releaseThanks(`v${version}`, version)].filter(Boolean).join('\n\n');
+    run('gh', ['release', 'create', `v${version}`, '--repo', REPO, '--verify-tag', '--title', `v${version}`, '--notes', notes]);
   }
 
   const siteDone = state.site?.version === version && state.site.commit === tagCommit(version);

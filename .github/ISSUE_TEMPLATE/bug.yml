@@ -1,0 +1,43 @@
+name: Bug report
+description: Something renders, builds, or exports wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Pull requests are limited to collaborators, so this issue is how a fix reaches `main`. A maintainer writes the change and credits you in the commit. See [CONTRIBUTING.md](https://github.com/OffloopHQ/ui-journey-review/blob/main/CONTRIBUTING.md).
+
+        Found a vulnerability? Do not file it here. Use **Report a vulnerability** under the Security tab.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The smallest `journey.json`, command, or page that shows it.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and environment
+      description: Package version, how you use it (CLI, Node API, Web Component, agent skill), browser, and OS.
+      placeholder: ui-journey-review 0.3.0, CLI, Chrome 143, macOS 26
+    validations:
+      required: true
+  - type: textarea
+    id: proposed-fix
+    attributes:
+      label: Proposed fix (optional)
+      description: A root cause, an approach, or a diff. Treated as a sketch, never applied as is. If the change is built on it, you are credited as co-author.
+  - type: checkboxes
+    id: credit
+    attributes:
+      label: Credit
+      options:
+        - label: Do not name me in the commit or the release notes.

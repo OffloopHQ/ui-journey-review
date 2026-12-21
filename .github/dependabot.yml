@@ -1,0 +1,10 @@
+version: 2
+updates:
+  # Actions are pinned to full commit SHAs; this keeps the pins current.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait a week before proposing a new release, so a freshly hijacked tag is caught before it reaches a PR.
+    cooldown:
+      default-days: 7

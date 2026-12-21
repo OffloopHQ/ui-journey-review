@@ -6,16 +6,16 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
-  publish:
-    name: Validate and publish to npm via OIDC Trusted Publishing
+  test:
+    name: Validate the tagged commit
     runs-on: ubuntu-latest
-    environment: publish
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Verify runtime sync and test suites
@@ -28,5 +28,23 @@ jobs:
           TAG_VER="${GITHUB_REF_NAME#v}"
           PKG_VER="$(node -p "require('./package.json').version")"
           test "$TAG_VER" = "$PKG_VER" || (echo "Tag v$TAG_VER != package.json $PKG_VER" && exit 1)
+
+  publish:
+    name: Publish to npm via OIDC Trusted Publishing
+    needs: test
+    runs-on: ubuntu-latest
+    # Needs a maintainer's approval, and only runs for v* tags.
+    environment: publish
+    # Only this job can mint the OIDC token npm trusts; the test suite above never sees it.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
       - name: Publish with OIDC provenance
         run: npm publish --provenance --access public
