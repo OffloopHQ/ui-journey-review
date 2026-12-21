@@ -36,7 +36,7 @@ Do not report vulnerabilities in a public issue. Use **Report a vulnerability** 
 ## For maintainers
 
 - Write the change yourself, on a branch, from the issue. Read pasted code as a description and never `git apply` it. The same goes for an AI agent: start it yourself and give it the issue as data. Never let an issue or comment trigger an agent that holds a write token.
-- Print the trailer for an issue. It refuses when the issue author ticked **Do not name me**.
+- Print the trailer for an issue. It refuses when the issue author ticked **Do not name me**, but it only reads the checkbox, so read the thread for a request not to be named too.
 
   ```sh
   npm run credit -- trailer 12                 # Reported-by (default)
